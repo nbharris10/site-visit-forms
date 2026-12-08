@@ -1,7 +1,7 @@
 // Network-first service worker: always uses the live site when online,
 // falls back to the last copy it saw when offline (site visits with no signal).
-const CACHE = 'site-visit-forms-v2';
-const CORE = ['./', 'index.html', 'apple-touch-icon.png', 'data/centers.json', 'data/homes.json'];
+const CACHE = 'site-visit-forms-v3';
+const CORE = ['./', 'index.html', 'apple-touch-icon.png', 'data/centers.json', 'data/homes.json', 'vendor/msal-browser-4.30.0.min.js'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
 });

@@ -52,6 +52,20 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--red);outline-off
 .seg button.on{background:var(--sel);border-color:var(--sel);color:#fff}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip.on{background:var(--sel);border-color:var(--sel);color:#fff}
+/* stamp card */
+#stampCard{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}
+#stampCard[hidden]{display:none}
+.scard{background:#fff;border-radius:16px;max-width:520px;width:100%;max-height:88vh;overflow:auto;padding:18px 18px 14px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+.scard h3{margin:0 0 6px;font-size:19px}
+.scard .smsg{margin:0 0 12px;font-size:16px;line-height:1.4}
+.scard .snote{color:var(--mut);font-size:13px}
+.scard .sbtns{display:flex;flex-direction:column;gap:8px}
+.scard .sbtns .btn{width:100%}
+.scard .slist{display:flex;flex-direction:column;gap:6px;margin:0 0 12px;max-height:40vh;overflow:auto}
+.scard .sitem{text-align:left;min-height:46px}
+.scard .sitem[hidden]{display:none}
+.scard .sfilter{width:100%;box-sizing:border-box;min-height:44px;margin:0 0 8px;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px}
+.linkbtn{background:none;border:0;padding:0;color:var(--red);font:inherit;text-decoration:underline;cursor:pointer}
 a.chip{font-size:13.3333px;font-weight:400;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;box-sizing:border-box}
 .sheetlink{margin:12px 0 2px}
 .sub{margin-top:8px}
@@ -149,6 +163,7 @@ body:not([data-mode="chooser"]) #chooser,body:not([data-mode="soon"]) #soon{disp
   <button class="btn pri" id="nextBtn">Next ›</button>
 </div>
 <div id="toast"></div>
+<div id="stampCard" hidden></div>
 <script>
 /** @license
  *
@@ -550,6 +565,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 //# sourceMappingURL=jspdf.umd.min.js.map
 
 </script>
+<script src="vendor/msal-browser-4.30.0.min.js"></script>
 <script>
 "use strict";
 let STORE_KEY=null; // set per form type in openForm()
@@ -698,6 +714,7 @@ ${seg('overall',['auto','Compliance','Noncompliance'])}
 <button class="btn wide pri" id="emailBtn">✉︎ Email Compliance Sheet to Site</button>
 <button class="btn wide dark" id="dlComp">Download Compliance Sheet PDF</button>
 <button class="btn wide" id="dlReview">Download Review Form PDF</button>
+<p class="note" id="msAcct" style="margin-top:8px"></p>
 <p class="note">On iPad or iPhone, Email opens the share sheet. Choose Mail and the PDF is attached. The site email is copied so you can paste it into “To”. On a computer, the PDF downloads and your mail app opens; attach the downloaded file.</p>
 </div>
 <div class="card"><h2>New Visit</h2>
@@ -949,8 +966,8 @@ function buildReviewPDF(){
 /* ---------- actions ---------- */
 function download(doc,name){doc.save(name)}
 function checkReady(){const miss=[];if(!S.facility)miss.push('facility');if(!S.date)miss.push('date');if(!S.sig_rep)miss.push('center rep signature');if(!S.sig_rev)miss.push('reviewer signature');return miss}
-async function emailSheet(){
- const miss=checkReady();if(miss.length&&!confirm('Missing: '+miss.join(', ')+'. Send anyway?'))return;
+async function emailSheet(skipCheck){
+ const miss=checkReady();if(!skipCheck&&miss.length&&!confirm('Missing: '+miss.join(', ')+'. Send anyway?'))return;
  const doc=buildCompliancePDF();const name=compFileName();
  const subject=`Visit Compliance Sheet - ${S.facility||'Facility'} - ${fmtDate(S.date)}`;
  const body=`Hello,\n\nAttached is the Visit Compliance Sheet for ${S.facility||'your center'} from our visit on ${fmtDate(S.date)}.\n\nPlease keep it for your records and let us know if you have any questions.\n\nThank you,\n${S.revName||''}\nPresbyterian Urban Council / Arkansas Children`;
@@ -972,7 +989,7 @@ let cur=0;
 function lastPage(){return document.querySelectorAll('section.pg').length-1}
 function go(i){cur=Math.max(0,Math.min(lastPage(),i));document.querySelectorAll('section.pg').forEach((s,j)=>s.classList.toggle('on',j===cur));document.querySelectorAll('#nav button').forEach((b,j)=>b.classList.toggle('on',j===cur));
  document.getElementById('prevBtn').style.visibility=cur?'visible':'hidden';const nb=document.getElementById('nextBtn');nb.textContent=cur===lastPage()?'Email to Site':'Next ›';
- window.scrollTo(0,0);S._page=cur;saveNow();if(document.querySelector('section.pg.on canvas[data-sig]'))requestAnimationFrame(()=>Object.values(pads).forEach(p=>p.size()));if(cur===lastPage())renderMap()}
+ window.scrollTo(0,0);S._page=cur;saveNow();if(document.querySelector('section.pg.on canvas[data-sig]'))requestAnimationFrame(()=>Object.values(pads).forEach(p=>p.size()));if(cur===lastPage()){renderMap();renderAcct()}}
 
 /* ---------- Day Care Home Review Form ---------- */
 const H_VISIT=['1','2','3','Follow-Up'];
@@ -1187,7 +1204,7 @@ function openForm(id,fresh){const ft=FORM_TYPES[id];if(!ft)return;FT=ft;localSto
 function bindPageButtons(){
  document.getElementById('dlComp').onclick=()=>download(buildCompliancePDF(),compFileName());
  document.getElementById('dlReview').onclick=()=>download(FT.reviewPDF(),reviewFileName());
- document.getElementById('emailBtn').onclick=emailSheet;
+ document.getElementById('emailBtn').onclick=()=>emailFlow();
  document.getElementById('newBtn').onclick=newVisit}
 
 /* ---------- site lists (fetched, cached, embedded fallback) ---------- */
@@ -1252,11 +1269,196 @@ function renderSiteCard(){const el=document.getElementById('siteCard');if(!el)re
  document.getElementById('siteX').onclick=()=>{S.site=null;renderSiteCard();save()};renderSiteNote()}
 
 /* ---------- init ---------- */
+/* STAMP-LOGIC-START (pure functions: no DOM, no network; unit-tested in node) */
+const STAMP_CFG={
+ clientId:'f9d1f281-221c-4840-b15f-d297e71ead26',
+ authority:'https://login.microsoftonline.com/46fb9cdb-f306-488c-bb0f-917670155df1',
+ redirectUri:'https://nbharris10.github.io/site-visit-forms/',
+ origin:'https://nbharris10.github.io',
+ scopes:['User.Read','Files.ReadWrite.All'],
+ shareUrl:'https://archildren-my.sharepoint.com/:x:/g/personal/nathan_ar-children_com/IQByr424beHITaSMcLOHpzKfAbNrLGGyi1smeGCpb0FxozU?e=O9o22A',
+ tab:'26-27 Reviews',
+ readAddress:'A1:P150'
+};
+const STAMP_LETTERS={'Breakfast':'B','Lunch':'L','PM Snack':'P'};
+const STAMP_MONTHS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+// Graph share id: "u!" + base64url(UTF-8 of the full share URL), no padding.
+function shareId(url){const b=typeof Buffer!=='undefined'?Buffer.from(url,'utf8').toString('base64'):btoa(unescape(encodeURIComponent(url)));return 'u!'+b.replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_')}
+function parseYmd(s){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s||''));if(!m)return null;const y=+m[1],mo=+m[2],d=+m[3];if(mo<1||mo>12||d<1||d>31)return null;return {y,m:mo,d}}
+// Oct 2026 .. Sep 2027 are the only months the 26-27 tab has columns for.
+function inStampRange(p){return !!p&&((p.y===2026&&p.m>=10)||(p.y===2027&&p.m<=9))}
+// meals = S.meals (length 0 or 1). Returns {letter} or {choices:[letters]} when more than one is checked.
+function mealLetter(meals){const a=(meals||[]).filter(m=>STAMP_LETTERS[m]);if(!a.length)return {letter:'F'};if(a.length===1)return {letter:STAMP_LETTERS[a[0]]};return {choices:a.map(m=>STAMP_LETTERS[m])}}
+function stampText(p,letter){return `${p.m}/${p.d}${letter}`}
+function colLetter(i){let s='';i++;while(i>0){const r=(i-1)%26;s=String.fromCharCode(65+r)+s;i=Math.floor((i-1)/26)}return s}
+// Find the month column by reading the header labels ("Oct 26", "June 27", ...) so we never trust a fixed letter.
+function findMonthCol(header,p){const yy=String(p.y).slice(-2),mon=STAMP_MONTHS[p.m-1];for(let i=0;i<(header||[]).length;i++){const t=String(header[i]==null?'':header[i]).trim().toLowerCase();if(t.slice(0,3)===mon&&/(\d{2})$/.test(t)&&t.slice(-2)===yy)return i}return -1}
+function normName(s){return String(s==null?'':s).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/&/g,' and ').replace(/['\u2019`]/g,'').replace(/[^a-z0-9]+/g,' ').trim()}
+function compactName(s){return normName(s).replace(/ /g,'')}
+const NAME_STOP={the:1,and:1,of:1,llc:1,inc:1,a:1};
+// Words every center name shares; ignored when scoring similarity so "X Academy" doesn't resemble every other "Academy".
+const NAME_GENERIC={academy:1,learning:1,center:1,centre:1,childcare:1,child:1,care:1,daycare:1,day:1,kids:1,school:1,preschool:1,cdc:1,lc:1,early:1,education:1,educational:1};
+function nameTokens(s,dropGeneric){return normName(s).split(' ').filter(t=>t&&!NAME_STOP[t]&&!(dropGeneric&&NAME_GENERIC[t]))}
+function nameScore(a,b){const ca=compactName(a),cb=compactName(b);if(!ca||!cb)return 0;if(ca===cb)return 1;
+ let ta=nameTokens(a,1),tb=nameTokens(b,1);if(!ta.length||!tb.length){ta=nameTokens(a);tb=nameTokens(b)}let ov=0;const used={};ta.forEach(t=>{const j=tb.findIndex((u,k)=>!used[k]&&u===t);if(j>=0){used[j]=1;ov++}});
+ let sc=ta.length+tb.length?2*ov/(ta.length+tb.length):0;
+ const sh=ca.length<cb.length?ca:cb,lo=ca.length<cb.length?cb:ca;if(sh.length>=6&&lo.indexOf(sh)>=0)sc=Math.max(sc,0.8);
+ return sc}
+// Parse the centers table out of the A1:P150 value grid. Search stops at the "Home Name" header, so homes are never matched.
+function parseCentersTable(values){let h=-1,nameCol=-1;
+ for(let i=0;i<Math.min((values||[]).length,40)&&h<0;i++){const r=values[i]||[];for(let c=0;c<r.length;c++){if(normName(r[c])==='center name'){h=i;nameCol=c;break}}}
+ if(h<0)return null;
+ const centers=[];for(let r=h+1;r<values.length;r++){const n=String((values[r]||[])[nameCol]==null?'':values[r][nameCol]).trim();if(!n)continue;if(normName(n)==='home name')break;centers.push({row:r+1,name:n})}
+ return {headerRow:h+1,nameCol,header:values[h],centers}}
+// remembered = {normFacilityName: sheetCenterName} that the reviewer confirmed earlier.
+// kind: exact (one row, safe to propose), multi (several rows: must pick), remembered (reviewer-confirmed earlier),
+// fuzzy (similar names: must pick), none (nothing close: pick from all or skip).
+function matchCenter(centers,facility,remembered){const key=compactName(facility);if(!key)return {kind:'none',matches:[]};
+ const ex=centers.filter(c=>compactName(c.name)===key);
+ if(ex.length===1)return {kind:'exact',matches:ex};if(ex.length>1)return {kind:'multi',matches:ex};
+ const rem=remembered&&remembered[normName(facility)];
+ if(rem){const rr=centers.filter(c=>compactName(c.name)===compactName(rem));if(rr.length===1)return {kind:'remembered',matches:rr}}
+ const fz=centers.map(c=>({c,s:nameScore(facility,c.name)})).filter(x=>x.s>=0.6).sort((a,b)=>b.s-a.s||a.c.row-b.c.row).slice(0,6).map(x=>x.c);
+ return fz.length?{kind:'fuzzy',matches:fz}:{kind:'none',matches:[]}}
+/* STAMP-LOGIC-END */
+
+/* ---------- Center Reviews stamp (Microsoft 365 / Graph) ---------- */
+const STAMP_PENDING='puc-pending-stamp',STAMP_NAMES='puc-stamp-names';
+let msalApp=null,msalReady=null,stampBusy=false,stampDrive=null;
+function stampEnabled(){return typeof msal!=='undefined'&&location.origin===STAMP_CFG.origin}
+function msalInit(){if(msalReady)return msalReady;
+ msalReady=(async()=>{msalApp=new msal.PublicClientApplication({auth:{clientId:STAMP_CFG.clientId,authority:STAMP_CFG.authority,redirectUri:STAMP_CFG.redirectUri,navigateToLoginRequestUrl:false},cache:{cacheLocation:'localStorage'}});
+  await msalApp.initialize();const r=await msalApp.handleRedirectPromise();
+  const a=(r&&r.account)||msalApp.getActiveAccount()||msalApp.getAllAccounts()[0];if(a)msalApp.setActiveAccount(a);return r})();
+ return msalReady}
+function stampAccount(){return msalApp?(msalApp.getActiveAccount()||msalApp.getAllAccounts()[0]||null):null}
+async function stampToken(){await msalInit();const a=stampAccount();if(!a){const e=new Error('Not signed in');e.needsSignIn=true;throw e}
+ try{return (await msalApp.acquireTokenSilent({scopes:STAMP_CFG.scopes,account:a})).accessToken}
+ catch(e){if(e&&(e.name==='InteractionRequiredAuthError'||/interaction_required|login_required|consent_required|no_tokens_found/i.test(e.errorCode||'')||/interaction_required|login_required/i.test(e.message||''))){e.needsSignIn=true}throw e}}
+async function graphCall(method,path,body){
+ const tok=await stampToken();const ac=new AbortController(),to=setTimeout(()=>ac.abort(),25000);
+ try{const r=await fetch('https://graph.microsoft.com/v1.0'+path,{method,signal:ac.signal,headers:{'Authorization':'Bearer '+tok,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  let j=null;try{j=await r.json()}catch(e){}
+  if(!r.ok){const m=(j&&j.error&&(j.error.message||j.error.code))||r.statusText||'request failed';const e=new Error(`Microsoft Graph ${r.status}: ${m}`);e.status=r.status;throw e}
+  return j}
+ catch(e){if(e&&e.name==='AbortError')throw new Error('Microsoft Graph timed out. Check the connection.');throw e}finally{clearTimeout(to)}}
+function stampBase(){return `/drives/${stampDrive.driveId}/items/${stampDrive.itemId}/workbook/worksheets('${encodeURIComponent(STAMP_CFG.tab)}')`}
+async function stampLoadSheet(){
+ if(!stampDrive){const it=await graphCall('GET',`/shares/${shareId(STAMP_CFG.shareUrl)}/driveItem?$select=id,name,parentReference`);
+  const driveId=it&&it.parentReference&&it.parentReference.driveId;if(!it||!it.id||!driveId)throw new Error('Could not open the Center Reviews spreadsheet (no access, or the link changed).');
+  stampDrive={driveId,itemId:it.id,name:it.name}}
+ const rg=await graphCall('GET',`${stampBase()}/range(address='${STAMP_CFG.readAddress}')?$select=values`);
+ const t=parseCentersTable(rg.values);if(!t)throw new Error(`The “${STAMP_CFG.tab}” tab doesn't have a “Center Name” header where expected.`);
+ return t}
+async function stampReadCell(addr){const r=await graphCall('GET',`${stampBase()}/range(address='${addr}')?$select=values,text`);
+ const v=r.values&&r.values[0]?r.values[0][0]:'',tx=r.text&&r.text[0]?r.text[0][0]:'';return String(v===''||v==null?'':(tx!==''&&tx!=null?tx:v))}
+async function stampWriteCell(addr,txt){return graphCall('PATCH',`${stampBase()}/range(address='${addr}')`,{values:[[txt]],numberFormat:[['@']]})}
+function stampNames(){try{return JSON.parse(localStorage.getItem(STAMP_NAMES))||{}}catch(e){return {}}}
+function stampRemember(fac,sheetName){try{const m=stampNames();m[normName(fac)]=sheetName;localStorage.setItem(STAMP_NAMES,JSON.stringify(m))}catch(e){}}
+
+/* card UI */
+function stampCard(o){return new Promise(res=>{
+ const root=document.getElementById('stampCard');
+ const btns=(o.buttons||[]).map(b=>`<button type="button" class="btn ${b.cls||''}" data-id="${esc(b.id)}">${esc(b.label)}</button>`).join('');
+ const list=o.list?`${o.list.filter?'<input type="search" class="sfilter" placeholder="Filter centers…" autocomplete="off">':''}<div class="slist">${o.list.items.map(i=>`<button type="button" class="btn sitem" data-pick="${esc(i.v)}">${esc(i.label)}</button>`).join('')}</div>`:'';
+ root.innerHTML=`<div class="scard" role="dialog" aria-modal="true" aria-label="${esc(o.title||'Center Reviews')}"><h3>${esc(o.title||'')}</h3><p class="smsg">${o.html||esc(o.text||'')}</p>${list}<div class="sbtns">${btns}</div></div>`;
+ root.hidden=false;
+ const f=root.querySelector('.sfilter');if(f)f.oninput=()=>{const q=normName(f.value);root.querySelectorAll('.sitem').forEach(b=>b.hidden=!!q&&normName(b.textContent).indexOf(q)<0)};
+ root.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.pick!=null){res({id:'pick',value:b.dataset.pick});return}if(b.dataset.id)res({id:b.dataset.id})}});}
+function stampCardClose(){const r=document.getElementById('stampCard');r.hidden=true;r.innerHTML=''}
+function stampWorking(t){const r=document.getElementById('stampCard');r.innerHTML=`<div class="scard"><p class="smsg" role="status">${esc(t)}</p></div>`;r.hidden=false}
+
+/* the flow. Resolves to 'email' (go on with the email), or 'cancel'. A stamping problem never blocks the email. */
+async function stampFlow(){
+ saveNow();
+ const skip=(title,text)=>stampCard({title,text,buttons:[{id:'email',label:'Email only',cls:'pri'},{id:'cancel',label:'Cancel'}]}).then(r=>r.id);
+ const fac=String(S.facility||'').trim(),p=parseYmd(S.date);
+ if(!fac)return skip('Can’t stamp yet','Enter the facility name first, or send the email without stamping.');
+ if(!p)return skip('Can’t stamp yet','The visit date is missing or invalid, so there’s nothing to stamp.');
+ if(!inStampRange(p))return skip('No column for this date',`The “${STAMP_CFG.tab}” tab only has columns for Oct 2026 – Sep 2027, and the visit date is ${fmtDate(S.date)}. Nothing will be stamped.`);
+ let ml=mealLetter(S.meals),letter=ml.letter;
+ if(ml.choices){const r=await stampCard({title:'Which meal letter?',text:'More than one meal is checked. Pick the one for the stamp.',buttons:ml.choices.map(l=>({id:'L:'+l,label:l})).concat([{id:'email',label:'Email only'},{id:'cancel',label:'Cancel'}])});
+  if(r.id==='cancel')return 'cancel';if(r.id==='email')return 'email';letter=r.id.slice(2)}
+ const txt=stampText(p,letter);
+ const signInCard=async(title,text)=>{const r=await stampCard({title,text,buttons:[{id:'in',label:'Sign in & stamp',cls:'pri'},{id:'email',label:'Email only'},{id:'cancel',label:'Cancel'}]});
+  if(r.id!=='in')return r.id;saveNow();try{localStorage.setItem(STAMP_PENDING,JSON.stringify({form:'center',t:Date.now()}))}catch(e){}
+  stampWorking('Opening Microsoft sign-in… your visit is saved and will be here when you return.');
+  try{await msalInit();await msalApp.loginRedirect({scopes:STAMP_CFG.scopes})}
+  catch(e){localStorage.removeItem(STAMP_PENDING);return failCard(e)}return 'cancel'};
+ const failCard=async e=>{const r=await stampCard({title:'Couldn’t stamp the spreadsheet',text:(e&&e.message?e.message:String(e))+' The email is not affected.',buttons:[{id:'email',label:'Send the email anyway',cls:'pri'},{id:'cancel',label:'Cancel'}]});return r.id};
+ try{
+  if(!stampAccount()){await msalInit();if(!stampAccount()){const r=await signInCard('Sign in to stamp the sheet','Sign in with your Microsoft account to record this visit in the Center Reviews spreadsheet, or send the email without stamping.');if(r!=='retry')return r}}
+  stampWorking('Looking up the center in the spreadsheet…');
+  let t;
+  try{t=await stampLoadSheet()}catch(e){if(e&&e.needsSignIn){const r=await signInCard('Microsoft sign-in needed','Your Microsoft sign-in expired. Sign in again to stamp the sheet, or send the email without stamping.');if(r!=='retry')return r;t=await stampLoadSheet()}else throw e}
+  const col=findMonthCol(t.header,p);if(col<0)return skip('No column for this date',`The “${STAMP_CFG.tab}” tab has no column headed ${STAMP_MONTHS[p.m-1]} ${String(p.y).slice(-2)}. Nothing will be stamped.`);
+  const monthLabel=String(t.header[col]).trim().split(/\s+/)[0];
+  let m=matchCenter(t.centers,fac,stampNames()),row=null;
+  if(m.kind==='exact'||m.kind==='remembered')row=m.matches[0];
+  else{ // several rows, similar names, or none: never guess, ask
+   const head=m.kind==='multi'?`More than one row in the sheet matches “${fac}”. Pick the right one.`:m.kind==='fuzzy'?`“${fac}” isn't an exact match for a name in the sheet. Pick the right center, or choose from the full list.`:`“${fac}” was not found in the sheet’s center list. Pick it from the list, or send the email without stamping.`;
+   let all=m.kind==='none';
+   for(;;){const items=(all?t.centers:m.matches).map(c=>({v:String(c.row),label:`${c.name}  (row ${c.row})`}));
+    const btns=[];if(!all)btns.push({id:'all',label:'Show all centers'});btns.push({id:'email',label:'Email only',cls:'pri'},{id:'cancel',label:'Cancel'});
+    const r=await stampCard({title:'Which center?',text:head,list:{items,filter:all},buttons:btns});
+    if(r.id==='all'){all=true;continue}if(r.id==='email'||r.id==='cancel')return r.id;
+    row=t.centers.find(c=>String(c.row)===r.value);if(row){stampRemember(fac,row.name);break}}}
+  const addr=colLetter(col)+row.row;
+  const ex=await stampReadCell(addr);
+  const who=`${row.name} (row ${row.row})`;
+  let choice;
+  if(ex.trim()===''){choice=(await stampCard({title:'Stamp the Center Reviews sheet?',html:`Stamp <b>${esc(txt)}</b> for <b>${esc(row.name)}</b> in the ${esc(monthLabel)} column? <span class="snote">(row ${row.row}, cell ${addr})</span>`,buttons:[{id:'go',label:'Stamp & Email',cls:'pri'},{id:'email',label:'Email only'},{id:'cancel',label:'Cancel'}]})).id}
+  else{choice=(await stampCard({title:'That cell already has a value',html:`${esc(who)} already has <b>${esc(ex)}</b> in the ${esc(monthLabel)} column. Replace it with <b>${esc(txt)}</b>, or skip stamping?`,buttons:[{id:'go',label:'Replace & Email',cls:'pri'},{id:'email',label:'Skip stamp, Email only'},{id:'cancel',label:'Cancel'}]})).id}
+  if(choice==='cancel')return 'cancel';if(choice!=='go')return 'email';
+  stampWorking('Stamping the spreadsheet…');
+  const now=await stampReadCell(addr); // re-check just before writing
+  if(now!==ex){const r=await stampCard({title:'Cell changed',text:`While you were deciding, ${addr} changed to “${now}”. Nothing was written.`,buttons:[{id:'email',label:'Email only',cls:'pri'},{id:'cancel',label:'Cancel'}]});return r.id}
+  await stampWriteCell(addr,txt);
+  toast(`Stamped ${txt} for ${row.name} (${monthLabel})`,4500);
+  return 'email-stamped';
+ }catch(e){console.warn('stamp failed',e);return failCard(e)}
+}
+async function emailFlow(){
+ if(stampBusy)return;
+ if(!(FT&&FT.id==='center')||!stampEnabled())return emailSheet();
+ const miss=checkReady();if(miss.length&&!confirm('Missing: '+miss.join(', ')+'. Send anyway?'))return;
+ stampBusy=true;let r='cancel';
+ try{r=await stampFlow()}catch(e){console.warn(e);r='email'}finally{stampBusy=false}
+ if(r==='cancel'){stampCardClose();return}
+ // Share sheets need a fresh tap. If the stamp took long enough that the tap expired, ask for one more tap.
+ if(r==='email-stamped'&&navigator.userActivation&&!navigator.userActivation.isActive){
+  const k=await stampCard({title:'Stamped ✓',text:'The sheet is updated. Tap to open the email.',buttons:[{id:'go',label:'✉︎ Email now',cls:'pri'},{id:'cancel',label:'Done'}]});
+  stampCardClose();if(k.id==='go')emailSheet(true);return}
+ stampCardClose();emailSheet(true)}
+/* account line on the Finish page + sign-in/out */
+function renderAcct(){const el=document.getElementById('msAcct');if(!el)return;
+ if(!stampEnabled()||!(FT&&FT.id==='center')){el.textContent='';return}
+ const a=stampAccount();
+ el.innerHTML=a?`Center Reviews sheet: signed in as ${esc(a.username||a.name||'')} · <button type="button" class="linkbtn" id="msOut">Sign out</button>`:`Center Reviews sheet: not signed in · <button type="button" class="linkbtn" id="msIn">Sign in</button>`}
+document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('#msIn,#msOut');if(!b)return;
+ try{saveNow();
+  await msalInit();if(b.id==='msIn')await msalApp.loginRedirect({scopes:STAMP_CFG.scopes});else await msalApp.logoutRedirect({account:stampAccount(),postLogoutRedirectUri:STAMP_CFG.redirectUri})}
+ catch(err){toast('Microsoft: '+(err&&err.message||err),6000)}});
+/* after a sign-in redirect: re-open the saved center draft and carry on with the pending "stamp then email" */
+async function stampBoot(){
+ if(!stampEnabled())return;
+ let resp=null,err=null;try{resp=await msalInit()}catch(e){err=e}
+ renderAcct();
+ let pend=null;try{pend=JSON.parse(localStorage.getItem(STAMP_PENDING))}catch(e){}
+ if(!pend)return;localStorage.removeItem(STAMP_PENDING);
+ if(!(resp||err)||Date.now()-(pend.t||0)>20*60*1000)return; // only resume right after a real redirect
+ if(err){toast('Microsoft sign-in failed: '+(err.message||err),7000);return}
+ if(!stampAccount()){toast('Microsoft sign-in was not completed.',5000);return}
+ if(!(FT&&FT.id==='center'))openForm('center');
+ toast('Signed in. Continuing…',2500);renderAcct();
+ emailFlow()}
+/* STAMP-UI-END */
+
 function init(){
  S=blank();wire();
  document.getElementById('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b)go(+b.dataset.p)});
  document.getElementById('prevBtn').onclick=()=>go(cur-1);
- document.getElementById('nextBtn').onclick=()=>cur===lastPage()?emailSheet():go(cur+1);
+ document.getElementById('nextBtn').onclick=()=>cur===lastPage()?emailFlow():go(cur+1);
  document.getElementById('switchBtn').onclick=showChooser;
  document.getElementById('logoBtn').onclick=showChooser; // logo = Home; showChooser() saves the draft first
  document.getElementById('soonBack').onclick=showChooser;
@@ -1268,6 +1470,7 @@ function init(){
  window.addEventListener('pagehide',saveNow);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')saveNow()});
  const active=localStorage.getItem(ACTIVE_KEY),ft=FORM_TYPES[active];
  if(ft&&ft.ready&&draftInfo(ft))openForm(active);else showChooser();
+ stampBoot();
  if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 init();
