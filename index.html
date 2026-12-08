@@ -557,6 +557,7 @@ const LOGO_SRC=document.getElementById('logo').src;
 const YN=['Yes','No'], NYN=['NA','Yes','No'], CN=['Compliance','Noncompliance'];
 const VISIT_TYPES=['Preapproval','Drop-in','Scheduled','Meal Service','Forms Only'];
 const MEALS=['Breakfast','AM Snack','Lunch','PM Snack','Supper','Late Snack'];
+const OBS_MEALS=['Breakfast','Lunch','PM Snack'];
 const COMP_ITEMS=[['license','License Current'],['admin','Administrative Review'],['menu','Menu Review'],['meal','Meal Analysis'],['sanit','Sanitation'],['past','Past Problems'],['updates','Updates / Training']];
 const P1Q=[
  {k:'q4',t:'4. Did the meal meet USDA requirements for components and quantities?',o:YN,d:'List any deficiencies'},
@@ -589,7 +590,7 @@ function blank(){return {date:today(),visitTypes:[],meals:[],rec:{},sig_rep:'',s
 const inp=(k,label,type='text',extra='')=>`<label class="f">${label}<input data-k="${k}" type="${type}" ${extra}></label>`;
 const ta=(k,label,ph='')=>`<label class="f">${label}<textarea data-k="${k}" placeholder="${esc(ph)}"></textarea></label>`;
 const seg=(k,opts)=>`<div class="seg" data-k="${k}">${opts.map(o=>`<button type="button" data-v="${o}">${o}</button>`).join('')}</div>`;
-const chips=(k,opts)=>`<div class="chips" data-multi="${k}">${opts.map(o=>`<button type="button" class="chip" data-v="${o}">${o}</button>`).join('')}</div>`;
+const chips=(k,opts,single)=>`<div class="chips" data-multi="${k}"${single?' data-single="1" role="radiogroup"':''}>${opts.map(o=>`<button type="button" class="chip" data-v="${o}">${o}</button>`).join('')}</div>`;
 const q=x=>`<div class="q">${x.h?`<div class="qt"><b>${esc(x.h)}</b></div>`:''}<div class="qrow"><div class="qt">${esc(x.t)}</div>${seg(x.k,x.o)}</div>${x.d?`<div class="sub">${ta(x.k+'_def',x.d)}</div>`:''}</div>`;
 const num=(k,label)=>inp(k,label,'number','inputmode="numeric" min="0" step="1"');
 
@@ -614,7 +615,7 @@ function buildPage1(){return `
 ${chips('visitTypes',VISIT_TYPES)}
 </div>
 <div class="card"><h2>Meal Service</h2>
-<h3>1. Meal Service Observed</h3>${chips('meals',MEALS)}
+<h3>1. Meal Service Observed</h3>${chips('meals',OBS_MEALS,1)}
 <div class="grid" style="margin-top:12px">
  ${inp('schedTime','2. Scheduled Time of Meal Service','time')}
  ${inp('actualTime','Actual Time of Meal Service','time')}
@@ -724,7 +725,7 @@ function wire(){
  });
  app.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   const sg=b.closest('.seg');if(sg){const k=sg.dataset.k;S[k]=(S[k]===b.dataset.v&&k!=='overall')?'':b.dataset.v;paint();save();return}
-  const mc=b.closest('[data-multi]');if(mc){const k=mc.dataset.multi;const a=S[k]||[];const i=a.indexOf(b.dataset.v);if(i>=0)a.splice(i,1);else a.push(b.dataset.v);S[k]=a;paint();save();return}
+  const mc=b.closest('[data-multi]');if(mc){const k=mc.dataset.multi;const a=S[k]||[];if(mc.dataset.single){S[k]=a.length===1&&a[0]===b.dataset.v?[]:[b.dataset.v];paint();save();return}const i=a.indexOf(b.dataset.v);if(i>=0)a.splice(i,1);else a.push(b.dataset.v);S[k]=a;paint();save();return}
   if(b.dataset.clear){const k=b.dataset.clear;S[k]='';S[k+'_at']='';S[k+'_trim']='';pads[k].clear();sigStatus(k);save();return}
  });
 }
