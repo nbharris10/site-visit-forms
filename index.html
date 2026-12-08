@@ -52,6 +52,8 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--red);outline-off
 .seg button.on{background:var(--sel);border-color:var(--sel);color:#fff}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip.on{background:var(--sel);border-color:var(--sel);color:#fff}
+a.chip{font-size:13.3333px;font-weight:400;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;box-sizing:border-box}
+.sheetlink{margin:12px 0 2px}
 .sub{margin-top:8px}
 .note{font-size:13.5px;color:var(--mut);margin:6px 0 0}
 .calc{background:#f7f7f9!important;font-weight:700}
@@ -558,6 +560,7 @@ const YN=['Yes','No'], NYN=['NA','Yes','No'], CN=['Compliance','Noncompliance'];
 const VISIT_TYPES=['Preapproval','Drop-in','Scheduled','Meal Service','Forms Only'];
 const MEALS=['Breakfast','AM Snack','Lunch','PM Snack','Supper','Late Snack'];
 const OBS_MEALS=['Breakfast','Lunch','PM Snack'];
+const REVIEWS_SHEET_URL='https://archildren-my.sharepoint.com/:x:/g/personal/nathan_ar-children_com/IQByr424beHITaSMcLOHpzKfAbNrLGGyi1smeGCpb0FxozU?e=O9o22A';
 const COMP_ITEMS=[['license','License Current'],['admin','Administrative Review'],['menu','Menu Review'],['meal','Meal Analysis'],['sanit','Sanitation'],['past','Past Problems'],['updates','Updates / Training']];
 const P1Q=[
  {k:'q4',t:'4. Did the meal meet USDA requirements for components and quantities?',o:YN,d:'List any deficiencies'},
@@ -611,6 +614,7 @@ function buildPage1(){return `
  ${inp('time','Time','time')}
  ${inp('siteEmail','Site email (for Compliance Sheet)','email','autocomplete="email" inputmode="email" placeholder="director@center.org"')}
 </div>
+<div class="sheetlink"><a class="chip" id="sheetLink" href="${REVIEWS_SHEET_URL}" target="_blank" rel="noopener">📊 Center Reviews Spreadsheet</a></div>
 <h3>Type of Visit <span class="note">(tap all that apply)</span></h3>
 ${chips('visitTypes',VISIT_TYPES)}
 </div>
