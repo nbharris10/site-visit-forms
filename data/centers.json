@@ -113,16 +113,6 @@
    "capacity": "54"
   },
   {
-   "name": "Beacon Ministries/Noah's Ark",
-   "address": "714 Faulkner",
-   "cityState": "El Dorado, AR 71730",
-   "phone": "870-863-4849",
-   "contact": "Judy Baker",
-   "email": "beacon6246@yahoo.com",
-   "license": "26140",
-   "capacity": "123"
-  },
-  {
    "name": "Bingham Road",
    "address": "923 W Bingham Road",
    "cityState": "Little Rock, AR 72206",
@@ -861,6 +851,16 @@
    "email": "almooney5@gmail.com",
    "license": "36128",
    "capacity": "85"
+  },
+  {
+   "name": "Victory Childcare Center",
+   "address": "714 Faulkner",
+   "cityState": "El Dorado, AR 71730",
+   "phone": "832-322-1778",
+   "contact": "Tanisha Loston",
+   "email": "tanishaloston2019@gmail.com",
+   "license": "51040",
+   "capacity": "100"
   },
   {
    "name": "Wonderful Beginnings",
