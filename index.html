@@ -65,6 +65,10 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--red);outline-off
 .scard .sitem{text-align:left;min-height:46px}
 .scard .sitem[hidden]{display:none}
 .scard .sfilter{width:100%;box-sizing:border-box;min-height:44px;margin:0 0 8px;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px}
+.sgood{color:var(--ok);font-weight:700}.sbad{color:var(--bad);font-weight:700}
+#updBar{position:fixed;top:0;left:0;right:0;z-index:80;background:#1d1d1f;color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;text-align:center;font-size:15px}
+#updBar[hidden]{display:none}
+#updBar button{margin-left:8px;min-height:36px;border:0;border-radius:18px;padding:0 16px;font:600 15px inherit;font-family:inherit;background:#fff;color:var(--ink)}
 .linkbtn{background:none;border:0;padding:0;color:var(--red);font:inherit;text-decoration:underline;cursor:pointer}
 a.chip{font-size:13.3333px;font-weight:400;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;box-sizing:border-box}
 .sheetlink{margin:12px 0 2px}
@@ -165,6 +169,7 @@ body:not([data-mode="chooser"]) #chooser,body:not([data-mode="soon"]) #soon{disp
 </div>
 <div id="toast"></div>
 <div id="stampCard" hidden></div>
+<div id="updBar" hidden></div>
 <script>
 /** @license
  *
@@ -715,7 +720,8 @@ ${seg('overall',['auto','Compliance','Noncompliance'])}
 <button class="btn wide pri" id="emailBtn">✉︎ Email Compliance Sheet to Site</button>
 <button class="btn wide dark" id="dlComp">Download Compliance Sheet PDF</button>
 <button class="btn wide" id="dlReview">Download Review Form PDF</button>
-<p class="note" id="msAcct" style="margin-top:8px"></p>
+<p class="note" id="stampStatus" role="status" style="margin-top:8px"></p>
+<p class="note" id="msAcct" style="margin-top:4px"></p>
 <p class="note">On iPad or iPhone, Email opens the share sheet. Choose Mail and the PDF is attached. The site email is copied so you can paste it into “To”. On a computer, the PDF downloads and your mail app opens; attach the downloaded file.</p>
 </div>
 <div class="card"><h2>New Visit</h2>
@@ -1324,6 +1330,7 @@ function matchCenter(centers,facility,remembered){const key=compactName(facility
 /* STAMP-LOGIC-END */
 
 /* ---------- Center Reviews stamp (Microsoft 365 / Graph) ---------- */
+const APP_VERSION='2026-12-08.7'; // bump with every release; the app compares it with the live copy
 const STAMP_PENDING='puc-pending-stamp',STAMP_NAMES='puc-stamp-names';
 let msalApp=null,msalReady=null,stampBusy=false,stampDrive=null;
 function stampEnabled(){return typeof msal!=='undefined'&&location.origin===STAMP_CFG.origin}
@@ -1369,24 +1376,40 @@ function stampCard(o){return new Promise(res=>{
 function stampCardClose(){const r=document.getElementById('stampCard');r.hidden=true;r.innerHTML=''}
 function stampWorking(t){const r=document.getElementById('stampCard');r.innerHTML=`<div class="scard"><p class="smsg" role="status">${esc(t)}</p></div>`;r.hidden=false}
 
-/* the flow. Resolves to 'email' (go on with the email), or 'cancel'. A stamping problem never blocks the email. */
-async function stampFlow(){
+/* stamp log: every send records what happened to the spreadsheet step, shown on the Finish page */
+const STAMP_LOG='puc-stamp-log';
+function stampLogRead(){try{return JSON.parse(localStorage.getItem(STAMP_LOG))||[]}catch(e){return []}}
+function stampLogAdd(status,detail,text){try{const a=stampLogRead();a.push({t:new Date().toISOString(),facility:S.facility||'',date:S.date||'',text:text||'',status,detail:detail||'',v:APP_VERSION});localStorage.setItem(STAMP_LOG,JSON.stringify(a.slice(-80)))}catch(e){}renderStampStatus()}
+function stampWhyOff(){return typeof msal==='undefined'?'the Microsoft sign-in file did not load. Reload the app while online':location.origin!==STAMP_CFG.origin?'this copy of the app is not the live site':''}
+function renderStampStatus(){const el=document.getElementById('stampStatus');if(!el)return;
+ if(!(FT&&FT.id==='center')){el.innerHTML='';return}
+ const last=stampLogRead().filter(x=>x.facility===(S.facility||'')&&x.date===(S.date||'')).pop();
+ const stampable=stampEnabled();
+ const btn=stampable?` <button type="button" class="linkbtn" id="stampNow">Stamp now</button>`:'';
+ if(!last)el.innerHTML=`<span class="sbad">Spreadsheet: not stamped yet.</span> Tapping Email will stamp the Center Reviews sheet first.${btn}`;
+ else if(last.status==='stamped')el.innerHTML=`<span class="sgood">✓ Spreadsheet stamped: ${esc(last.text)}</span> (${esc(last.detail)}).`;
+ else el.innerHTML=`<span class="sbad">⚠ Spreadsheet NOT stamped:</span> ${esc(last.detail)}${btn}`}
+/* the flow. Resolves to 'email' (go on with the email), 'email-stamped', or 'cancel'. A stamping problem never blocks the email.
+   opts.only = stamp only (the "Stamp now" button): no email afterwards. */
+async function stampFlow(opts){opts=opts||{};const only=!!opts.only;
  saveNow();
- const skip=(title,text)=>stampCard({title,text,buttons:[{id:'email',label:'Email only',cls:'pri'},{id:'cancel',label:'Cancel'}]}).then(r=>r.id);
+ const LGO=only?'Stamp':'Stamp & Email',LREP=only?'Replace':'Replace & Email',LEM=only?'Not now':'Email only',LSK=only?'Skip it':'Skip stamp, Email only',LFAIL=only?'Close':'Send the email anyway';
+ const skip=(title,text)=>{stampLogAdd('skipped',text);return stampCard({title,text,buttons:[{id:'email',label:LEM,cls:'pri'},{id:'cancel',label:'Cancel'}]}).then(r=>r.id)};
  const fac=String(S.facility||'').trim(),p=parseYmd(S.date);
- if(!fac)return skip('Can’t stamp yet','Enter the facility name first, or send the email without stamping.');
+ if(!fac)return skip('Can’t stamp yet','No facility name was entered, so there is nothing to stamp.');
  if(!p)return skip('Can’t stamp yet','The visit date is missing or invalid, so there’s nothing to stamp.');
  if(!inStampRange(p))return skip('No column for this date',`The “${STAMP_CFG.tab}” tab only has columns for Oct 2026 – Sep 2027, and the visit date is ${fmtDate(S.date)}. Nothing will be stamped.`);
  let ml=mealLetter(S.meals),letter=ml.letter;
- if(ml.choices){const r=await stampCard({title:'Which meal letter?',text:'More than one meal is checked. Pick the one for the stamp.',buttons:ml.choices.map(l=>({id:'L:'+l,label:l})).concat([{id:'email',label:'Email only'},{id:'cancel',label:'Cancel'}])});
-  if(r.id==='cancel')return 'cancel';if(r.id==='email')return 'email';letter=r.id.slice(2)}
+ if(ml.choices){const r=await stampCard({title:'Which meal letter?',text:'More than one meal is checked. Pick the one for the stamp.',buttons:ml.choices.map(l=>({id:'L:'+l,label:l})).concat([{id:'email',label:LEM},{id:'cancel',label:'Cancel'}])});
+  if(r.id==='cancel')return 'cancel';if(r.id==='email'){stampLogAdd('skipped','You chose not to stamp (meal letter not picked).');return 'email'}letter=r.id.slice(2)}
  const txt=stampText(p,letter);
- const signInCard=async(title,text)=>{const r=await stampCard({title,text,buttons:[{id:'in',label:'Sign in & stamp',cls:'pri'},{id:'email',label:'Email only'},{id:'cancel',label:'Cancel'}]});
-  if(r.id!=='in')return r.id;saveNow();try{localStorage.setItem(STAMP_PENDING,JSON.stringify({form:'center',t:Date.now()}))}catch(e){}
+ const signInCard=async(title,text)=>{const r=await stampCard({title,text,buttons:[{id:'in',label:'Sign in & stamp',cls:'pri'},{id:'email',label:LEM},{id:'cancel',label:'Cancel'}]});
+  if(r.id==='email'){stampLogAdd('nosignin','Not signed in to Microsoft, and you chose not to sign in. Tap “Sign in” below to stamp.',txt)}
+  if(r.id!=='in')return r.id;saveNow();try{localStorage.setItem(STAMP_PENDING,JSON.stringify({form:'center',only:only,t:Date.now()}))}catch(e){}
   stampWorking('Opening Microsoft sign-in… your visit is saved and will be here when you return.');
   try{await msalInit();await msalApp.loginRedirect({scopes:STAMP_CFG.scopes})}
   catch(e){localStorage.removeItem(STAMP_PENDING);return failCard(e)}return 'cancel'};
- const failCard=async e=>{const r=await stampCard({title:'Couldn’t stamp the spreadsheet',text:(e&&e.message?e.message:String(e))+' The email is not affected.',buttons:[{id:'email',label:'Send the email anyway',cls:'pri'},{id:'cancel',label:'Cancel'}]});return r.id};
+ const failCard=async e=>{const msg=(e&&e.message?e.message:String(e));stampLogAdd('failed','Sign-in or spreadsheet error: '+msg,txt);const r=await stampCard({title:'Couldn’t stamp the spreadsheet',text:msg+(only?'':' The email is not affected.'),buttons:[{id:'email',label:LFAIL,cls:'pri'},{id:'cancel',label:'Cancel'}]});return r.id};
  try{
   if(!stampAccount()){await msalInit();if(!stampAccount()){const r=await signInCard('Sign in to stamp the sheet','Sign in with your Microsoft account to record this visit in the Center Reviews spreadsheet, or send the email without stamping.');if(r!=='retry')return r}}
   stampWorking('Looking up the center in the spreadsheet…');
@@ -1400,43 +1423,58 @@ async function stampFlow(){
    const head=m.kind==='multi'?`More than one row in the sheet matches “${fac}”. Pick the right one.`:m.kind==='fuzzy'?`“${fac}” isn't an exact match for a name in the sheet. Pick the right center, or choose from the full list.`:`“${fac}” was not found in the sheet’s center list. Pick it from the list, or send the email without stamping.`;
    let all=m.kind==='none';
    for(;;){const items=(all?t.centers:m.matches).map(c=>({v:String(c.row),label:`${c.name}  (row ${c.row})`}));
-    const btns=[];if(!all)btns.push({id:'all',label:'Show all centers'});btns.push({id:'email',label:'Email only',cls:'pri'},{id:'cancel',label:'Cancel'});
+    const btns=[];if(!all)btns.push({id:'all',label:'Show all centers'});btns.push({id:'email',label:LEM,cls:'pri'},{id:'cancel',label:'Cancel'});
     const r=await stampCard({title:'Which center?',text:head,list:{items,filter:all},buttons:btns});
-    if(r.id==='all'){all=true;continue}if(r.id==='email'||r.id==='cancel')return r.id;
+    if(r.id==='all'){all=true;continue}if(r.id==='cancel')return r.id;if(r.id==='email'){stampLogAdd('skipped',`“${fac}” was not matched to a row in the sheet, and you chose not to pick one.`,txt);return r.id}
     row=t.centers.find(c=>String(c.row)===r.value);if(row){stampRemember(fac,row.name);break}}}
   const addr=colLetter(col)+row.row;
   const ex=await stampReadCell(addr);
   const who=`${row.name} (row ${row.row})`;
   let choice;
-  if(ex.trim()===''){choice=(await stampCard({title:'Stamp the Center Reviews sheet?',html:`Stamp <b>${esc(txt)}</b> for <b>${esc(row.name)}</b> in the ${esc(monthLabel)} column? <span class="snote">(row ${row.row}, cell ${addr})</span>`,buttons:[{id:'go',label:'Stamp & Email',cls:'pri'},{id:'email',label:'Email only'},{id:'cancel',label:'Cancel'}]})).id}
-  else{choice=(await stampCard({title:'That cell already has a value',html:`${esc(who)} already has <b>${esc(ex)}</b> in the ${esc(monthLabel)} column. Replace it with <b>${esc(txt)}</b>, or skip stamping?`,buttons:[{id:'go',label:'Replace & Email',cls:'pri'},{id:'email',label:'Skip stamp, Email only'},{id:'cancel',label:'Cancel'}]})).id}
-  if(choice==='cancel')return 'cancel';if(choice!=='go')return 'email';
+  if(ex.trim()===''){choice=(await stampCard({title:'Stamp the Center Reviews sheet?',html:`Stamp <b>${esc(txt)}</b> for <b>${esc(row.name)}</b> in the ${esc(monthLabel)} column? <span class="snote">(row ${row.row}, cell ${addr})</span>`,buttons:[{id:'go',label:LGO,cls:'pri'},{id:'email',label:LEM},{id:'cancel',label:'Cancel'}]})).id}
+  else{choice=(await stampCard({title:'That cell already has a value',html:`${esc(who)} already has <b>${esc(ex)}</b> in the ${esc(monthLabel)} column. Replace it with <b>${esc(txt)}</b>, or skip stamping?`,buttons:[{id:'go',label:LREP,cls:'pri'},{id:'email',label:LSK},{id:'cancel',label:'Cancel'}]})).id}
+  if(choice==='cancel')return 'cancel';
+  if(choice!=='go'){stampLogAdd('skipped',ex.trim()===''?`You chose not to stamp ${row.name}.`:`${row.name} already had ${ex} in the ${monthLabel} column and you chose to keep it.`,txt);return 'email'}
   stampWorking('Stamping the spreadsheet…');
   const now=await stampReadCell(addr); // re-check just before writing
-  if(now!==ex){const r=await stampCard({title:'Cell changed',text:`While you were deciding, ${addr} changed to “${now}”. Nothing was written.`,buttons:[{id:'email',label:'Email only',cls:'pri'},{id:'cancel',label:'Cancel'}]});return r.id}
+  if(now!==ex){stampLogAdd('skipped',`${addr} changed to “${now}” while you were deciding, so nothing was written.`,txt);const r=await stampCard({title:'Cell changed',text:`While you were deciding, ${addr} changed to “${now}”. Nothing was written.`,buttons:[{id:'email',label:LEM,cls:'pri'},{id:'cancel',label:'Cancel'}]});return r.id}
   await stampWriteCell(addr,txt);
-  toast(`Stamped ${txt} for ${row.name} (${monthLabel})`,4500);
+  stampLogAdd('stamped',`${row.name}, ${monthLabel} column, ${addr}`,txt);
+  toast(`✓ Stamped ${txt} for ${row.name} (${monthLabel})`,5000);
   return 'email-stamped';
  }catch(e){console.warn('stamp failed',e);return failCard(e)}
 }
 async function emailFlow(){
  if(stampBusy)return;
- if(!(FT&&FT.id==='center')||!stampEnabled())return emailSheet();
+ if(!(FT&&FT.id==='center'))return emailSheet();
+ if(!stampEnabled()){const why=stampWhyOff();stampLogAdd('unavailable','Stamping is not available on this page: '+why+'.');toast('⚠ Not stamped in the spreadsheet ('+why+'). The email will still go out.',7000);return emailSheet()}
  const miss=checkReady();if(miss.length&&!confirm('Missing: '+miss.join(', ')+'. Send anyway?'))return;
  stampBusy=true;let r='cancel';
- try{r=await stampFlow()}catch(e){console.warn(e);r='email'}finally{stampBusy=false}
+ try{r=await stampFlow()}catch(e){console.warn(e);stampLogAdd('failed','Unexpected error: '+(e&&e.message||e));r='email'}finally{stampBusy=false}
  if(r==='cancel'){stampCardClose();return}
+ if(r!=='email-stamped')toast('⚠ Not stamped in the spreadsheet. See the note on the Finish page.',6000);
  // Share sheets need a fresh tap. If the stamp took long enough that the tap expired, ask for one more tap.
  if(r==='email-stamped'&&navigator.userActivation&&!navigator.userActivation.isActive){
   const k=await stampCard({title:'Stamped ✓',text:'The sheet is updated. Tap to open the email.',buttons:[{id:'go',label:'✉︎ Email now',cls:'pri'},{id:'cancel',label:'Done'}]});
   stampCardClose();if(k.id==='go')emailSheet(true);return}
  stampCardClose();emailSheet(true)}
+async function stampNowFlow(){
+ if(stampBusy||!stampEnabled())return;stampBusy=true;
+ try{const r=await stampFlow({only:true});stampCardClose()}catch(e){console.warn(e);stampLogAdd('failed','Unexpected error: '+(e&&e.message||e));stampCardClose()}finally{stampBusy=false}
+ renderStampStatus()}
+/* new-version check: an app left open on an iPad can keep running an old copy for days */
+let updChecked=0;
+async function checkUpdate(force){if(!navigator.onLine||(!force&&Date.now()-updChecked<5*60*1000))return;updChecked=Date.now();
+ try{const r=await fetch('index.html?v='+Date.now(),{cache:'no-store'});if(!r.ok)return;const t=await r.text();const m=/const APP_VERSION='([^']+)'/.exec(t);
+  if(m&&m[1]!==APP_VERSION){const b=document.getElementById('updBar');b.hidden=false;b.innerHTML='A newer version of this app is available. <button type="button" id="updNow">Update now</button>';
+   document.getElementById('updNow').onclick=()=>{saveNow();location.reload()}}}catch(e){}}
 /* account line on the Finish page + sign-in/out */
-function renderAcct(){const el=document.getElementById('msAcct');if(!el)return;
- if(!stampEnabled()||!(FT&&FT.id==='center')){el.textContent='';return}
+function renderAcct(){renderStampStatus();const el=document.getElementById('msAcct');if(!el)return;
+ if(!(FT&&FT.id==='center')){el.textContent='';return}
+ if(!stampEnabled()){el.innerHTML=`Center Reviews sheet: stamping unavailable (${esc(stampWhyOff())}) · app ${esc(APP_VERSION)}`;return}
  const a=stampAccount();
- el.innerHTML=a?`Center Reviews sheet: signed in as ${esc(a.username||a.name||'')} · <button type="button" class="linkbtn" id="msOut">Sign out</button>`:`Center Reviews sheet: not signed in · <button type="button" class="linkbtn" id="msIn">Sign in</button>`}
-document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('#msIn,#msOut');if(!b)return;
+ el.innerHTML=a?`Center Reviews sheet: signed in as ${esc(a.username||a.name||'')} · <button type="button" class="linkbtn" id="msOut">Sign out</button> · app ${esc(APP_VERSION)}`:`Center Reviews sheet: not signed in · <button type="button" class="linkbtn" id="msIn">Sign in</button> · app ${esc(APP_VERSION)}`}
+document.addEventListener('click',async e=>{if(e.target.closest&&e.target.closest('#stampNow')){stampNowFlow();return}const b=e.target.closest&&e.target.closest('#msIn,#msOut');if(!b)return;
  try{saveNow();
   await msalInit();if(b.id==='msIn')await msalApp.loginRedirect({scopes:STAMP_CFG.scopes});else await msalApp.logoutRedirect({account:stampAccount(),postLogoutRedirectUri:STAMP_CFG.redirectUri})}
  catch(err){toast('Microsoft: '+(err&&err.message||err),6000)}});
@@ -1452,7 +1490,7 @@ async function stampBoot(){
  if(!stampAccount()){toast('Microsoft sign-in was not completed.',5000);return}
  if(!(FT&&FT.id==='center'))openForm('center');
  toast('Signed in. Continuing…',2500);renderAcct();
- emailFlow()}
+ if(pend.only)stampNowFlow();else emailFlow()}
 /* STAMP-UI-END */
 
 function init(){
@@ -1472,6 +1510,7 @@ function init(){
  const active=localStorage.getItem(ACTIVE_KEY),ft=FORM_TYPES[active];
  if(ft&&ft.ready&&draftInfo(ft))openForm(active);else showChooser();
  stampBoot();
+ checkUpdate(true);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkUpdate()});
  if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 init();
