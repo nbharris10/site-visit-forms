@@ -65,6 +65,7 @@ input:focus,textarea:focus,select:focus{outline:2px solid var(--red);outline-off
 .scard .sitem{text-align:left;min-height:46px}
 .scard .sitem[hidden]{display:none}
 .scard .sfilter{width:100%;box-sizing:border-box;min-height:44px;margin:0 0 8px;border:1.5px solid var(--line);border-radius:10px;padding:0 12px;font-size:16px}
+.scard .sinit{width:84px;box-sizing:border-box;min-height:42px;margin:0 4px;border:1.5px solid var(--line);border-radius:10px;padding:0 8px;font-size:19px;font-weight:700;text-align:center;text-transform:uppercase}
 .sgood{color:var(--ok);font-weight:700}.sbad{color:var(--bad);font-weight:700}
 #updBar{position:fixed;top:0;left:0;right:0;z-index:80;background:#1d1d1f;color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;text-align:center;font-size:15px}
 #updBar[hidden]{display:none}
@@ -1298,7 +1299,8 @@ const STAMP_CFG={
  scopes:['User.Read','Files.ReadWrite.All'],
  shareUrl:'https://archildren-my.sharepoint.com/:x:/g/personal/nathan_ar-children_com/IQByr424beHITaSMcLOHpzKfAbNrLGGyi1smeGCpb0FxozU?e=O9o22A',
  tab:'26-27 Reviews',
- readAddress:'A1:P150'
+ readAddress:'A1:P150',
+ county:{tab:'County',readAddress:'A1:P150'}
 };
 const STAMP_LETTERS={'Breakfast':'B','Lunch':'L','PM Snack':'P'};
 const STAMP_MONTHS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
@@ -1345,10 +1347,34 @@ function matchCenter(centers,facility,remembered){const key=compactName(facility
  if(rem){const rr=centers.filter(c=>compactName(c.name)===compactName(rem));if(rr.length===1)return {kind:'remembered',matches:rr}}
  const fz=centers.map(c=>({c,s:nameScore(facility,c.name)})).filter(x=>x.s>=0.6).sort((a,b)=>b.s-a.s||a.c.row-b.c.row).slice(0,6).map(x=>x.c);
  return fz.length?{kind:'fuzzy',matches:fz}:{kind:'none',matches:[]}}
+// ---- County tab: the reviewer's initials go in the month column on the same workbook ----
+// Header row 1: A=#, B=County, C=Center/Home Name, D=City, E.. = "Oct 26" .. "Sep 27". Columns are read from the headers at run time.
+function parseCountyTable(values){return parseNameTable(values,'center home name',null)}
+// Site matching on the County tab: the form's name first; if that is not an exact hit, the (exact or reviewer-confirmed) name from the Reviews tab.
+function matchCounty(rows,facility,altName,remembered){const m=matchCenter(rows,facility,remembered);if(m.kind==='exact'||m.kind==='remembered')return m;
+ if(altName){const a=matchCenter(rows,altName,{});if(a.kind==='exact')return {kind:'exact',matches:a.matches}}return m}
+function normInitials(s){return String(s==null?'':s).normalize('NFKD').replace(/[^A-Za-z]/g,'').toUpperCase().slice(0,4)}
+// "Nicole Harris" -> NH, "Harris, Nicole" -> NH, "Kristin M. Presley" -> KP, "Pat Lee Jr." -> PL; no display name: use the e-mail name part ("annie.harris@..." -> AH)
+function initialsFromName(name,username){let s=String(name==null?'':name).replace(/\(.*?\)/g,' ').trim();
+ if(!s&&username)s=String(username).split('@')[0].replace(/[._+\-]+/g,' ').replace(/[0-9]+/g,' ').trim();
+ if(s.indexOf(',')>0){const p=s.split(',');s=(p.slice(1).join(' ')+' '+p[0]).trim()}
+ const tk=s.split(/\s+/).map(t=>t.normalize('NFKD').replace(/[^A-Za-z]/g,'')).filter(Boolean);
+ while(tk.length>2&&/^(jr|sr|ii|iii|iv|md|phd)$/i.test(tk[tk.length-1]))tk.pop();
+ if(!tk.length)return '';return (tk[0][0]+(tk.length>1?tk[tk.length-1][0]:'')).toUpperCase()}
+// existing = what the County cell holds now. write (empty), same (already these initials: leave it), conflict (something else: ask Replace/Keep)
+function countyDecision(existing,initials){const e=String(existing==null?'':existing).trim();if(!e)return 'write';return e.toUpperCase()===String(initials||'').trim().toUpperCase()?'same':'conflict'}
+// A part of the stamp ("reviews" = the M/D+meal cell, "county" = the initials cell) is done when it was written or was already right.
+function stampPartGood(p){return !!p&&(p.status==='stamped'||p.status==='same')}
+// What the Finish-page status line says, from the latest state of each part ({status,text,detail} or null).
+function stampStatusModel(rev,cty){if(!rev&&!cty)return {empty:true,goods:[],notes:[],bads:[]};
+ const goods=[],notes=[],bads=[];
+ const one=(p,label)=>{if(stampPartGood(p)){goods.push(p.text);if(p.detail)notes.push(p.detail)}else bads.push({label:label,detail:(p&&p.detail)||'Not stamped yet.'})};
+ one(rev,'Center Reviews');one(cty,'County tab');
+ return {empty:false,goods:goods,notes:notes,bads:bads}}
 /* STAMP-LOGIC-END */
 
 /* ---------- Center Reviews stamp (Microsoft 365 / Graph) ---------- */
-const APP_VERSION='2026-12-09.1'; // bump with every release; the app compares it with the live copy
+const APP_VERSION='2026-12-09.2'; // bump with every release; the app compares it with the live copy
 const STAMP_PENDING='puc-pending-stamp',STAMP_NAMES='puc-stamp-names';
 let msalApp=null,msalReady=null,stampBusy=false,stampDrive=null;
 function stampKind(){return FT&&(FT.id==='center'||FT.id==='home')?FT.id:null}
@@ -1369,19 +1395,34 @@ async function graphCall(method,path,body){
   if(!r.ok){const m=(j&&j.error&&(j.error.message||j.error.code))||r.statusText||'request failed';const e=new Error(`Microsoft Graph ${r.status}: ${m}`);e.status=r.status;throw e}
   return j}
  catch(e){if(e&&e.name==='AbortError')throw new Error('Microsoft Graph timed out. Check the connection.');throw e}finally{clearTimeout(to)}}
-function stampBase(){return `/drives/${stampDrive.driveId}/items/${stampDrive.itemId}/workbook/worksheets('${encodeURIComponent(STAMP_CFG.tab)}')`}
-async function stampLoadSheet(kind){
- if(!stampDrive){const it=await graphCall('GET',`/shares/${shareId(STAMP_CFG.shareUrl)}/driveItem?$select=id,name,parentReference`);
+function stampBase(tab){return '/drives/'+stampDrive.driveId+'/items/'+stampDrive.itemId+'/workbook/worksheets(\''+encodeURIComponent(tab||STAMP_CFG.tab)+'\')'}
+async function stampOpenDrive(){
+ if(!stampDrive){const it=await graphCall('GET','/shares/'+shareId(STAMP_CFG.shareUrl)+'/driveItem?$select=id,name,parentReference');
   const driveId=it&&it.parentReference&&it.parentReference.driveId;if(!it||!it.id||!driveId)throw new Error('Could not open the Center Reviews spreadsheet (no access, or the link changed).');
-  stampDrive={driveId,itemId:it.id,name:it.name}}
- const rg=await graphCall('GET',`${stampBase()}/range(address='${STAMP_CFG.readAddress}')?$select=values`);
- const t=(kind==='home'?parseHomesTable:parseCentersTable)(rg.values);if(!t)throw new Error(`The “${STAMP_CFG.tab}” tab doesn't have a “${kind==='home'?'Home':'Center'} Name” header where expected.`);
+  stampDrive={driveId,itemId:it.id,name:it.name}}}
+async function stampLoadSheet(kind){
+ await stampOpenDrive();
+ const rg=await graphCall('GET',stampBase()+'/range(address=\''+STAMP_CFG.readAddress+'\')?$select=values');
+ const t=(kind==='home'?parseHomesTable:parseCentersTable)(rg.values);if(!t)throw new Error('The “'+STAMP_CFG.tab+'” tab doesn\'t have a “'+(kind==='home'?'Home':'Center')+' Name” header where expected.');
  return t}
-async function stampReadCell(addr){const r=await graphCall('GET',`${stampBase()}/range(address='${addr}')?$select=values,text`);
+async function stampLoadCounty(){
+ await stampOpenDrive();
+ const rg=await graphCall('GET',stampBase(STAMP_CFG.county.tab)+'/range(address=\''+STAMP_CFG.county.readAddress+'\')?$select=values');
+ const t=parseCountyTable(rg.values);if(!t)throw new Error('The “'+STAMP_CFG.county.tab+'” tab doesn\'t have a “Center/Home Name” header where expected.');
+ return t}
+async function stampReadCell(addr,tab){const r=await graphCall('GET',stampBase(tab)+'/range(address=\''+addr+'\')?$select=values,text');
  const v=r.values&&r.values[0]?r.values[0][0]:'',tx=r.text&&r.text[0]?r.text[0][0]:'';return String(v===''||v==null?'':(tx!==''&&tx!=null?tx:v))}
-async function stampWriteCell(addr,txt){return graphCall('PATCH',`${stampBase()}/range(address='${addr}')`,{values:[[txt]],numberFormat:[['@']]})}
-function stampNames(){try{return JSON.parse(localStorage.getItem(STAMP_NAMES))||{}}catch(e){return {}}}
-function stampRemember(fac,sheetName){try{const m=stampNames();m[normName(fac)]=sheetName;localStorage.setItem(STAMP_NAMES,JSON.stringify(m))}catch(e){}}
+// Always written as text, one cell only.
+async function stampWriteCell(addr,txt,tab){return graphCall('PATCH',stampBase(tab)+'/range(address=\''+addr+'\')',{values:[[txt]],numberFormat:[['@']]})}
+function stampNames(key){try{return JSON.parse(localStorage.getItem(key||STAMP_NAMES))||{}}catch(e){return {}}}
+function stampRemember(fac,sheetName,key){try{const m=stampNames(key);m[normName(fac)]=sheetName;localStorage.setItem(key||STAMP_NAMES,JSON.stringify(m))}catch(e){}}
+/* the reviewer's initials for the County tab: from the Microsoft display name; a hand edit is remembered per account */
+const STAMP_INITS='puc-stamp-initials',COUNTY_NAMES='puc-county-names';
+function stampInitialsKey(){const a=stampAccount();return a?String(a.username||a.homeAccountId||'').toLowerCase():''}
+function stampInitialsDefault(){const a=stampAccount();return a?initialsFromName(a.name,a.username):''}
+function stampInitialsGet(){let m={};try{m=JSON.parse(localStorage.getItem(STAMP_INITS))||{}}catch(e){}return normInitials(m[stampInitialsKey()])||stampInitialsDefault()}
+function stampInitialsSave(v){try{const k=stampInitialsKey();if(!k)return;let m={};try{m=JSON.parse(localStorage.getItem(STAMP_INITS))||{}}catch(e){}
+ if(v&&v!==stampInitialsDefault())m[k]=v;else delete m[k];localStorage.setItem(STAMP_INITS,JSON.stringify(m))}catch(e){}}
 
 /* card UI */
 function stampCard(o){return new Promise(res=>{
@@ -1391,37 +1432,64 @@ function stampCard(o){return new Promise(res=>{
  root.innerHTML=`<div class="scard" role="dialog" aria-modal="true" aria-label="${esc(o.title||'Center Reviews')}"><h3>${esc(o.title||'')}</h3><p class="smsg">${o.html||esc(o.text||'')}</p>${list}<div class="sbtns">${btns}</div></div>`;
  root.hidden=false;
  const f=root.querySelector('.sfilter');if(f)f.oninput=()=>{const q=normName(f.value);root.querySelectorAll('.sitem').forEach(b=>b.hidden=!!q&&normName(b.textContent).indexOf(q)<0)};
- root.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.pick!=null){res({id:'pick',value:b.dataset.pick});return}if(b.dataset.id)res({id:b.dataset.id})}});}
+ root.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.pick!=null){res({id:'pick',value:b.dataset.pick});return}if(b.dataset.id){const ii=root.querySelector('.sinit');res({id:b.dataset.id,init:ii?ii.value:undefined})}}});}
 function stampCardClose(){const r=document.getElementById('stampCard');r.hidden=true;r.innerHTML=''}
 function stampWorking(t){const r=document.getElementById('stampCard');r.innerHTML=`<div class="scard"><p class="smsg" role="status">${esc(t)}</p></div>`;r.hidden=false}
 
 /* stamp log: every send records what happened to the spreadsheet step, shown on the Finish page */
 const STAMP_LOG='puc-stamp-log';
 function stampLogRead(){try{return JSON.parse(localStorage.getItem(STAMP_LOG))||[]}catch(e){return []}}
-function stampLogAdd(status,detail,text){try{const a=stampLogRead();a.push({t:new Date().toISOString(),facility:S.facility||'',date:S.date||'',text:text||'',status,detail:detail||'',v:APP_VERSION});localStorage.setItem(STAMP_LOG,JSON.stringify(a.slice(-80)))}catch(e){}renderStampStatus()}
+function stampLogAdd(status,detail,text,parts){try{const a=stampLogRead();const e={t:new Date().toISOString(),facility:S.facility||'',date:S.date||'',text:text||'',status,detail:detail||'',v:APP_VERSION};if(parts)e.parts=parts;a.push(e);localStorage.setItem(STAMP_LOG,JSON.stringify(a.slice(-80)))}catch(e){}renderStampStatus()}
 function stampWhyOff(){return typeof msal==='undefined'?'the Microsoft sign-in file did not load. Reload the app while online':location.origin!==STAMP_CFG.origin?'this copy of the app is not the live site':''}
+/* latest state of one part of today's stamp for this visit: 'reviews' (M/D+meal) or 'county' (initials). Entries without parts (older app versions, early exits) apply to the Reviews part / both. */
+function stampPartState(part){const a=stampLogRead().filter(x=>x.facility===(S.facility||'')&&x.date===(S.date||''));
+ for(let i=a.length-1;i>=0;i--){const e=a[i];
+  if(e.parts){if(e.parts[part])return e.parts[part];continue}
+  if(e.status==='stamped')return part==='reviews'?{status:'stamped',text:e.text,detail:e.detail}:null;
+  return {status:e.status,text:e.text,detail:e.detail}}
+ return null}
 function renderStampStatus(){const el=document.getElementById('stampStatus');if(!el)return;
  if(!stampKind()){el.innerHTML='';return}
- const last=stampLogRead().filter(x=>x.facility===(S.facility||'')&&x.date===(S.date||'')).pop();
  const stampable=stampEnabled();
- const btn=stampable?` <button type="button" class="linkbtn" id="stampNow">Stamp now</button>`:'';
- if(!last)el.innerHTML=`<span class="sbad">Spreadsheet: not stamped yet.</span> Tapping Email will stamp the Center Reviews sheet first.${btn}`;
- else if(last.status==='stamped')el.innerHTML=`<span class="sgood">✓ Spreadsheet stamped: ${esc(last.text)}</span> (${esc(last.detail)}).`;
- else el.innerHTML=`<span class="sbad">⚠ Spreadsheet NOT stamped:</span> ${esc(last.detail)}${btn}`}
+ const btn=stampable?' <button type="button" class="linkbtn" id="stampNow">Stamp now</button>':'';
+ const m=stampStatusModel(stampPartState('reviews'),stampPartState('county'));
+ if(m.empty){el.innerHTML='<span class="sbad">Spreadsheet: not stamped yet.</span> Tapping Email will stamp the Center Reviews sheet and add your initials to the County tab first.'+btn;return}
+ let h='';
+ if(m.goods.length)h+='<span class="sgood">✓ Stamped '+esc(m.goods.join(' and '))+'</span>'+(m.notes.length?' ('+esc(m.notes.join('; '))+')':'')+'.';
+ if(m.bads.length){
+  const same=m.bads.every(b=>b.detail===m.bads[0].detail);
+  if(!m.goods.length)h+='<span class="sbad">⚠ Spreadsheet NOT stamped:</span> '+(same?esc(m.bads[0].detail):m.bads.map(b=>esc(b.label)+': '+esc(b.detail)).join(' '));
+  else h+=' <span class="sbad">⚠ '+esc(m.bads.map(b=>b.label).join(' and '))+' NOT stamped:</span> '+m.bads.map(b=>esc(b.detail)).join(' ');
+  h+=btn}
+ el.innerHTML=h}
+/* picker for a row that did not match exactly. Resolves {row}, {exit:'cancel'|'email'}, or {skip:true} (County only: skip the initials but go on with the rest).
+   o: table, fac, alt (County: Reviews-tab name), namesKey, county, noun, where, skipText, skipLabel, LEM */
+async function stampPick(o){
+ const m=o.county?matchCounty(o.table.centers,o.fac,o.alt,stampNames(o.namesKey)):matchCenter(o.table.centers,o.fac,stampNames(o.namesKey));
+ if(m.kind==='exact'||m.kind==='remembered')return {row:m.matches[0]};
+ const head=m.kind==='multi'?('More than one row in the '+o.where+' matches “'+o.fac+'”. Pick the right one.'):m.kind==='fuzzy'?('“'+o.fac+'” isn\'t an exact match for a name in the '+o.where+'. Pick the right '+o.noun+', or choose from the full list.'):('“'+o.fac+'” was not found in the '+o.where+'’s '+o.noun+' list. Pick it from the list, or '+o.skipText+'.');
+ let all=m.kind==='none';
+ for(;;){const items=(all?o.table.centers:m.matches).map(c=>({v:String(c.row),label:c.name+'  (row '+c.row+')'}));
+  const btns=[];if(!all)btns.push({id:'all',label:'Show all '+o.noun+'s'});btns.push({id:'email',label:o.skipLabel||o.LEM,cls:'pri'},{id:'cancel',label:'Cancel'});
+  const r=await stampCard({title:o.county?'Which site on the County tab?':'Which '+o.noun+'?',text:head,list:{items:items,filter:all},buttons:btns});
+  if(r.id==='all'){all=true;continue}if(r.id==='cancel')return {exit:'cancel'};if(r.id==='email')return o.county?{skip:true}:{exit:'email'};
+  const row=o.table.centers.find(c=>String(c.row)===r.value);if(row){stampRemember(o.fac,row.name,o.namesKey);return {row:row}}}}
 /* the flow. Resolves to 'email' (go on with the email), 'email-stamped', or 'cancel'. A stamping problem never blocks the email.
-   opts.only = stamp only (the "Stamp now" button): no email afterwards. */
+   Two independent writes: the M/D+meal letter on the "26-27 Reviews" tab (part "reviews") and the reviewer's initials on the "County" tab (part "county").
+   A failure or a skip in one never stops the other. opts.only = stamp only (the "Stamp now" button): no email afterwards. opts.parts = which parts to (re)do. */
 async function stampFlow(opts){opts=opts||{};const only=!!opts.only;const kind=stampKind(),noun=kind==='home'?'home':'center';
+ const want=opts.parts&&opts.parts.length?opts.parts:['reviews','county'];const doRev=want.indexOf('reviews')>=0,doCty=want.indexOf('county')>=0;
  saveNow();
- const LGO=only?'Stamp':'Stamp & Email',LREP=only?'Replace':'Replace & Email',LEM=only?'Not now':'Email only',LSK=only?'Skip it':'Skip stamp, Email only',LFAIL=only?'Close':'Send the email anyway';
+ const LGO=only?'Stamp':'Stamp & Email',LEM=only?'Not now':'Email only',LFAIL=only?'Close':'Send the email anyway';
  const skip=(title,text)=>{stampLogAdd('skipped',text);return stampCard({title,text,buttons:[{id:'email',label:LEM,cls:'pri'},{id:'cancel',label:'Cancel'}]}).then(r=>r.id)};
  const fac=String(S.facility||'').trim(),p=parseYmd(S.date);
  if(!fac)return skip('Can’t stamp yet','No facility name was entered, so there is nothing to stamp.');
  if(!p)return skip('Can’t stamp yet','The visit date is missing or invalid, so there’s nothing to stamp.');
- if(!inStampRange(p))return skip('No column for this date',`The “${STAMP_CFG.tab}” tab only has columns for Oct 2026 – Sep 2027, and the visit date is ${fmtDate(S.date)}. Nothing will be stamped.`);
- let ml=mealLetter(S.meals),letter=ml.letter;
+ if(!inStampRange(p))return skip('No column for this date','The “'+STAMP_CFG.tab+'” and “'+STAMP_CFG.county.tab+'” tabs only have columns for Oct 2026 – Sep 2027, and the visit date is '+fmtDate(S.date)+'. Nothing will be stamped.');
+ let ml=doRev?mealLetter(S.meals):{letter:''},letter=ml.letter;
  if(ml.choices){const r=await stampCard({title:'Which meal letter?',text:'Pick the meal letter for the stamp (B breakfast, L lunch, P PM snack, F forms only / none of these).',buttons:ml.choices.map(l=>({id:'L:'+l,label:l})).concat([{id:'email',label:LEM},{id:'cancel',label:'Cancel'}])});
   if(r.id==='cancel')return 'cancel';if(r.id==='email'){stampLogAdd('skipped','You chose not to stamp (meal letter not picked).');return 'email'}letter=r.id.slice(2)}
- const txt=stampText(p,letter);
+ const txt=doRev?stampText(p,letter):'';
  const signInCard=async(title,text)=>{const r=await stampCard({title,text,buttons:[{id:'in',label:'Sign in & stamp',cls:'pri'},{id:'email',label:LEM},{id:'cancel',label:'Cancel'}]});
   if(r.id==='email'){stampLogAdd('nosignin','Not signed in to Microsoft, and you chose not to sign in. Tap “Sign in” below to stamp.',txt)}
   if(r.id!=='in')return r.id;saveNow();try{localStorage.setItem(STAMP_PENDING,JSON.stringify({form:kind,only:only,t:Date.now()}))}catch(e){}
@@ -1429,38 +1497,87 @@ async function stampFlow(opts){opts=opts||{};const only=!!opts.only;const kind=s
   try{await msalInit();await msalApp.loginRedirect({scopes:STAMP_CFG.scopes})}
   catch(e){localStorage.removeItem(STAMP_PENDING);return failCard(e)}return 'cancel'};
  const failCard=async e=>{const msg=(e&&e.message?e.message:String(e));stampLogAdd('failed','Sign-in or spreadsheet error: '+msg,txt);const r=await stampCard({title:'Couldn’t stamp the spreadsheet',text:msg+(only?'':' The email is not affected.'),buttons:[{id:'email',label:LFAIL,cls:'pri'},{id:'cancel',label:'Cancel'}]});return r.id};
+ const parts={},plan={};
+ const setPart=(k,status,detail,text)=>{parts[k]={status:status,text:text||'',detail:detail||''}};
+ const emsg=e=>e&&e.message?e.message:String(e);
+ const LBL={reviews:'Center Reviews',county:'County tab'};
+ // log what happened and, if something failed, say so plainly. showNothing: also explain when no part could even be planned.
+ const finish=async showNothing=>{
+  const ks=Object.keys(parts),good=ks.filter(k=>stampPartGood(parts[k])),failed=ks.filter(k=>parts[k].status==='failed'),stamped=ks.filter(k=>parts[k].status==='stamped');
+  const status=good.length===ks.length&&ks.length?'stamped':good.length?'partial':failed.length?'failed':'skipped';
+  const goodTxt=good.map(k=>parts[k].text).join(' and ');
+  stampLogAdd(status,ks.map(k=>LBL[k]+': '+parts[k].detail).join(' | '),txt,parts);
+  if(failed.length){const msg=failed.map(k=>(ks.length>1?LBL[k]+': ':'')+parts[k].detail).join(' ');
+   const r=await stampCard({title:good.length?'Part of the stamp didn’t go through':'Couldn’t stamp the spreadsheet',text:(good.length?'Stamped '+goodTxt+'. ':'')+msg+(only?'':' The email is not affected.'),buttons:[{id:'email',label:LFAIL,cls:'pri'},{id:'cancel',label:'Cancel'}]});return r.id}
+  if(!good.length&&showNothing){const r=await stampCard({title:'Nothing was stamped',text:ks.map(k=>parts[k].detail).join(' '),buttons:[{id:'email',label:LEM,cls:'pri'},{id:'cancel',label:'Cancel'}]});return r.id}
+  if(stamped.length){toast('✓ Stamped '+goodTxt+(good.length<ks.length?' (not everything was stamped, see the Finish page)':''),5000);return 'email-stamped'}
+  return 'email'};
  try{
   if(!stampAccount()){await msalInit();if(!stampAccount()){const r=await signInCard('Sign in to stamp the sheet','Sign in with your Microsoft account to record this visit in the Center Reviews spreadsheet, or send the email without stamping.');if(r!=='retry')return r}}
-  stampWorking(`Looking up the ${noun} in the spreadsheet…`);
-  let t;
-  try{t=await stampLoadSheet(kind)}catch(e){if(e&&e.needsSignIn){const r=await signInCard('Microsoft sign-in needed','Your Microsoft sign-in expired. Sign in again to stamp the sheet, or send the email without stamping.');if(r!=='retry')return r;t=await stampLoadSheet(kind)}else throw e}
-  const col=findMonthCol(t.header,p);if(col<0)return skip('No column for this date',`The “${STAMP_CFG.tab}” tab has no column headed ${STAMP_MONTHS[p.m-1]} ${String(p.y).slice(-2)}. Nothing will be stamped.`);
-  const monthLabel=String(t.header[col]).trim().split(/\s+/)[0];
-  let m=matchCenter(t.centers,fac,stampNames()),row=null;
-  if(m.kind==='exact'||m.kind==='remembered')row=m.matches[0];
-  else{ // several rows, similar names, or none: never guess, ask
-   const head=m.kind==='multi'?`More than one row in the sheet matches “${fac}”. Pick the right one.`:m.kind==='fuzzy'?`“${fac}” isn't an exact match for a name in the sheet. Pick the right ${noun}, or choose from the full list.`:`“${fac}” was not found in the sheet’s ${noun} list. Pick it from the list, or send the email without stamping.`;
-   let all=m.kind==='none';
-   for(;;){const items=(all?t.centers:m.matches).map(c=>({v:String(c.row),label:`${c.name}  (row ${c.row})`}));
-    const btns=[];if(!all)btns.push({id:'all',label:`Show all ${noun}s`});btns.push({id:'email',label:LEM,cls:'pri'},{id:'cancel',label:'Cancel'});
-    const r=await stampCard({title:`Which ${noun}?`,text:head,list:{items,filter:all},buttons:btns});
-    if(r.id==='all'){all=true;continue}if(r.id==='cancel')return r.id;if(r.id==='email'){stampLogAdd('skipped',`“${fac}” was not matched to a row in the sheet, and you chose not to pick one.`,txt);return r.id}
-    row=t.centers.find(c=>String(c.row)===r.value);if(row){stampRemember(fac,row.name);break}}}
-  const addr=colLetter(col)+row.row;
-  const ex=await stampReadCell(addr);
-  const who=`${row.name} (row ${row.row})`;
-  let choice;
-  if(ex.trim()===''){choice=(await stampCard({title:'Stamp the Center Reviews sheet?',html:`Stamp <b>${esc(txt)}</b> for <b>${esc(row.name)}</b> in the ${esc(monthLabel)} column${kind==='home'?' (Homes list)':''}? <span class="snote">(row ${row.row}, cell ${addr})</span>`,buttons:[{id:'go',label:LGO,cls:'pri'},{id:'email',label:LEM},{id:'cancel',label:'Cancel'}]})).id}
-  else{choice=(await stampCard({title:'That cell already has a value',html:`${esc(who)} already has <b>${esc(ex)}</b> in the ${esc(monthLabel)} column. Replace it with <b>${esc(txt)}</b>, or skip stamping?`,buttons:[{id:'go',label:LREP,cls:'pri'},{id:'email',label:LSK},{id:'cancel',label:'Cancel'}]})).id}
-  if(choice==='cancel')return 'cancel';
-  if(choice!=='go'){stampLogAdd('skipped',ex.trim()===''?`You chose not to stamp ${row.name}.`:`${row.name} already had ${ex} in the ${monthLabel} column and you chose to keep it.`,txt);return 'email'}
+  stampWorking('Looking up the '+noun+' in the spreadsheet…');
+  // ---- 1. Center Reviews tab: find the row and the month column, read the cell
+  if(doRev){try{
+   let t;
+   try{t=await stampLoadSheet(kind)}catch(e){if(e&&e.needsSignIn){const r=await signInCard('Microsoft sign-in needed','Your Microsoft sign-in expired. Sign in again to stamp the sheet, or send the email without stamping.');return r}else throw e}
+   const col=findMonthCol(t.header,p);
+   if(col<0)setPart('reviews','skipped','The “'+STAMP_CFG.tab+'” tab has no column headed '+STAMP_MONTHS[p.m-1]+' '+String(p.y).slice(-2)+'. Nothing will be stamped there.',txt);
+   else{
+    const pk=await stampPick({table:t,fac:fac,namesKey:STAMP_NAMES,noun:noun,where:'sheet',skipText:'send the email without stamping',LEM:LEM});
+    if(pk.exit){if(pk.exit==='email'){const why='“'+fac+'” was not matched to a row in the sheet, and you chose not to pick one.';if(doRev)setPart('reviews','skipped',why,txt);if(doCty)setPart('county','skipped',why,'');stampLogAdd('skipped',why,txt,parts)}return pk.exit}
+    const addr=colLetter(col)+pk.row.row,ex=await stampReadCell(addr);
+    plan.reviews={row:pk.row,addr:addr,ex:ex,monthLabel:String(t.header[col]).trim().split(/\s+/)[0]}}
+  }catch(e){console.warn('reviews step failed',e);setPart('reviews','failed',emsg(e),txt)}}
+  // ---- 2. County tab: find the site row and the month column, read the cell
+  if(doCty){try{
+   const ct=await stampLoadCounty();
+   const col=findMonthCol(ct.header,p);
+   if(col<0)setPart('county','skipped','The “'+STAMP_CFG.county.tab+'” tab has no column headed '+STAMP_MONTHS[p.m-1]+' '+String(p.y).slice(-2)+'. No initials will be written.','');
+   else{
+    const pk=await stampPick({table:ct,fac:fac,alt:plan.reviews?plan.reviews.row.name:'',namesKey:COUNTY_NAMES,county:true,noun:'site',where:'County tab',skipText:'skip the initials',skipLabel:'Skip the initials',LEM:LEM});
+    if(pk.exit)return pk.exit;
+    if(pk.skip)setPart('county','skipped','“'+fac+'” was not matched to a row on the County tab, so no initials were written there.','');
+    else{const addr=colLetter(col)+pk.row.row,ex=await stampReadCell(addr,STAMP_CFG.county.tab);
+     plan.county={row:pk.row,addr:addr,ex:ex,monthLabel:String(ct.header[col]).trim().split(/\s+/)[0]}}}
+  }catch(e){console.warn('County step failed',e);setPart('county','failed',emsg(e),'')}}
+  if(!plan.reviews&&!plan.county)return await finish(true);
+  // ---- 3. one confirm card (initials are editable here)
+  const dflt=plan.county?stampInitialsGet():'';
+  let html='';
+  if(plan.reviews){const q=plan.reviews;html+='Stamp <b>'+esc(txt)+'</b> for <b>'+esc(q.row.name)+'</b> in the '+esc(q.monthLabel)+' column'+(kind==='home'?' (Homes list)':'')+'? <span class="snote">(row '+q.row.row+', cell '+q.addr+')</span>'+(q.ex.trim()!==''?'<br><span class="snote">That cell already has <b>'+esc(q.ex)+'</b>. You will be asked about it next.</span>':'')}
+  if(plan.county){const c=plan.county;html+=(html?'<br><br>':'')+'Initials for <b>'+esc(c.row.name)+'</b> on the County tab ('+esc(c.monthLabel)+' column): <input class="sinit" type="text" maxlength="4" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Your initials" value="'+esc(dflt)+'"> <span class="snote">(row '+c.row.row+', cell '+c.addr+')</span>'+(c.ex.trim()!==''?'<br><span class="snote">That cell already has <b>'+esc(c.ex)+'</b>'+(c.ex.trim().toUpperCase()===dflt?', the same initials, so it will be left alone.':'. You will be asked about it next.')+'</span>':'')}
+  Object.keys(parts).forEach(k=>{html+='<br><br><span class="sbad">'+esc(LBL[k])+': '+esc(parts[k].detail)+'</span>'});
+  const title=plan.reviews&&plan.county?'Stamp the spreadsheet?':plan.reviews?'Stamp the Center Reviews sheet?':'Add your initials to the County tab?';
+  const mc=await stampCard({title:title,html:html,buttons:[{id:'go',label:LGO,cls:'pri'},{id:'email',label:LEM},{id:'cancel',label:'Cancel'}]});
+  if(mc.id==='cancel')return 'cancel';
+  if(mc.id!=='go'){const why='You chose not to stamp '+(plan.reviews?plan.reviews.row.name:plan.county.row.name)+'.';
+   if(plan.reviews)setPart('reviews','skipped',why,txt);if(plan.county)setPart('county','skipped',why,'');stampLogAdd('skipped',why,txt,parts);return 'email'}
+  const init=plan.county?normInitials(mc.init):'';
+  if(plan.county)stampInitialsSave(init);
+  // ---- 4. decide about cells that already hold something (Replace / Keep), before anything is written
+  let goRev=!!plan.reviews,goCty=!!plan.county;
+  if(plan.reviews&&plan.reviews.ex.trim()!==''){const q=plan.reviews;
+   const c=await stampCard({title:'That cell already has a value',html:esc(q.row.name+' (row '+q.row.row+')')+' already has <b>'+esc(q.ex)+'</b> in the '+esc(q.monthLabel)+' column. Replace it with <b>'+esc(txt)+'</b>, or keep it?',buttons:[{id:'go',label:'Replace',cls:'pri'},{id:'keep',label:'Keep existing'},{id:'cancel',label:'Cancel'}]});
+   if(c.id==='cancel')return 'cancel';
+   if(c.id!=='go'){goRev=false;setPart('reviews','skipped',q.row.name+' already had '+q.ex+' in the '+q.monthLabel+' column and you chose to keep it.',txt)}}
+  if(plan.county){const c=plan.county;
+   if(!init){goCty=false;setPart('county','skipped','No initials were entered, so nothing was written to the County tab.','')}
+   else{const d=countyDecision(c.ex,init);
+    if(d==='same'){goCty=false;setPart('county','same',c.row.name+', '+c.monthLabel+' column, '+c.addr+': '+init+' was already there',init)}
+    else if(d==='conflict'){
+     const k=await stampCard({title:'Initials already on the County tab',html:esc(c.row.name+' (row '+c.row.row+')')+' already has <b>'+esc(c.ex)+'</b> in the '+esc(c.monthLabel)+' column of the County tab. Replace it with <b>'+esc(init)+'</b>, or keep it?',buttons:[{id:'go',label:'Replace',cls:'pri'},{id:'keep',label:'Keep existing'},{id:'cancel',label:'Cancel'}]});
+     if(k.id==='cancel')return 'cancel';
+     if(k.id!=='go'){goCty=false;setPart('county','skipped',c.row.name+' already had '+c.ex+' in the '+c.monthLabel+' column of the County tab and you chose to keep it.',init)}}}}
+  // ---- 5. write. Each write re-reads its cell first; one failing never stops the other
   stampWorking('Stamping the spreadsheet…');
-  const now=await stampReadCell(addr); // re-check just before writing
-  if(now!==ex){stampLogAdd('skipped',`${addr} changed to “${now}” while you were deciding, so nothing was written.`,txt);const r=await stampCard({title:'Cell changed',text:`While you were deciding, ${addr} changed to “${now}”. Nothing was written.`,buttons:[{id:'email',label:LEM,cls:'pri'},{id:'cancel',label:'Cancel'}]});return r.id}
-  await stampWriteCell(addr,txt);
-  stampLogAdd('stamped',`${row.name}, ${monthLabel} column, ${addr}`,txt);
-  toast(`✓ Stamped ${txt} for ${row.name} (${monthLabel})`,5000);
-  return 'email-stamped';
+  if(goRev){const q=plan.reviews;try{const now=await stampReadCell(q.addr);
+   if(now!==q.ex)setPart('reviews','skipped',q.addr+' changed to “'+now+'” while you were deciding, so nothing was written.',txt);
+   else{await stampWriteCell(q.addr,txt);setPart('reviews','stamped',q.row.name+', '+q.monthLabel+' column, '+q.addr,txt)}}
+   catch(e){console.warn('reviews write failed',e);setPart('reviews','failed',emsg(e),txt)}}
+  if(goCty){const c=plan.county;try{const now=await stampReadCell(c.addr,STAMP_CFG.county.tab);
+   if(now!==c.ex)setPart('county','skipped','County tab '+c.addr+' changed to “'+now+'” while you were deciding, so nothing was written there.',init);
+   else{await stampWriteCell(c.addr,init,STAMP_CFG.county.tab);setPart('county','stamped','County tab: '+c.row.name+', '+c.monthLabel+' column, '+c.addr,init)}}
+   catch(e){console.warn('County write failed',e);setPart('county','failed',emsg(e),init)}}
+  return await finish(false);
  }catch(e){console.warn('stamp failed',e);return failCard(e)}
 }
 /* Date check: the visit date feeds the PDF, the email and the spreadsheet stamp, so never let a stale one through unnoticed. */
@@ -1495,7 +1612,7 @@ async function emailFlow(){
  stampCardClose();emailSheet(true)}
 async function stampNowFlow(){
  if(stampBusy||!stampEnabled())return;stampBusy=true;
- try{const r=await stampFlow({only:true});stampCardClose()}catch(e){console.warn(e);stampLogAdd('failed','Unexpected error: '+(e&&e.message||e));stampCardClose()}finally{stampBusy=false}
+ try{const need=['reviews','county'].filter(k=>!stampPartGood(stampPartState(k)));const r=await stampFlow({only:true,parts:need.length?need:undefined});stampCardClose()}catch(e){console.warn(e);stampLogAdd('failed','Unexpected error: '+(e&&e.message||e));stampCardClose()}finally{stampBusy=false}
  renderStampStatus()}
 /* new-version check: an app left open on an iPad can keep running an old copy for days */
 let updChecked=0;
