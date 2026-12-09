@@ -596,8 +596,10 @@ const P1Q2=[
  {k:'q10',t:'10. Is the "…And Justice for All" poster displayed in a prominent location?',o:YN},
  {k:'q11',t:'11. Is there any separation by race, color, national origin, sex, age, or disability observed in the serving area, eating area or seating arrangement?',o:YN},
 ];
-const RACE=[['r_black','Black or African American'],['r_amind','Am. Indian'],['r_asian','Asian'],['r_hawaii','Hawaiian Native or Other Pacific Islander'],['r_white','White']];
-const ETH=[['e_hisp','Hispanic or Latino'],['e_nonhisp','Not Hispanic or Latino']];
+// Q12 (attendance by racial group) was removed; Q13 is now a single typed "Total in Attendance" (key attTotal).
+// Old per-group count keys (r_* race, e_* ethnicity), kept only to prefill attTotal in drafts saved by older versions.
+const OLD_ETH=['e_hisp','e_nonhisp'];
+const OLD_RACE=['r_black','r_amind','r_asian','r_hawaii','r_white'];
 const P2Q=[
  {k:'p2q1',h:'1. Meal count compared to enrollment:',t:'Are meal counts greater than enrollment on any day during this time period?',o:NYN,d:'If "yes", explain any discrepancies'},
  {k:'p2q2',h:'2. Meal count compared to attendance:',t:'Are meal counts greater than daily attendance on any day during this time period?',o:NYN,d:'If "yes", explain any discrepancies'},
@@ -656,12 +658,9 @@ ${Q8.map(([k,t])=>q({k,t,o:YN})).join('')}
 ${Q9.map(([k,t])=>q({k,t,o:NYN})).join('')}
 ${P1Q2.map(q).join('')}
 </div>
-<div class="card"><h2>12–13. Attendance Observed on Review Date</h2>
-<h3>12. Actual current attendance by racial group</h3>
-<div class="grid">${RACE.map(([k,t])=>num(k,t)).join('')}<label class="f">Total in Attendance<input class="calc" id="raceTotal" readonly tabindex="-1"></label></div>
-<h3>13. Actual current attendance by ethnic group</h3>
-<div class="grid">${ETH.map(([k,t])=>num(k,t)).join('')}<label class="f">Total in Attendance<input class="calc" id="ethTotal" readonly tabindex="-1"></label></div>
-<div class="warn" id="attWarn"></div>
+<div class="card"><h2>13. Attendance Observed on Review Date</h2>
+<h3>13. Total in Attendance</h3>
+<div class="grid">${num('attTotal','Total in Attendance')}</div>
 </div>
 <div class="card"><h2>14–16. Temperatures &amp; Inspections</h2>
 <h3>14. Temperature Readings (°F)</h3>
@@ -730,7 +729,12 @@ ${seg('overall',['auto','Compliance','Noncompliance'])}
 </div>`}
 
 /* ---------- state & binding ---------- */
-function load(){try{S=JSON.parse(localStorage.getItem(STORE_KEY))||blank()}catch(e){S=blank()}if(!S.rec)S.rec={};if(!S.visitTypes)S.visitTypes=[];if(!S.meals)S.meals=[];if(!S.overall)S.overall='auto'}
+function migrateAttTotals(){ // older drafts: prefill the typed total from the saved ethnicity counts, or the race counts if there were none
+ if(S.attTotal!==undefined&&S.attTotal!==null&&S.attTotal!=='')return;
+ const filled=ks=>ks.some(k=>S[k]!==undefined&&S[k]!==null&&S[k]!=='');
+ const ks=filled(OLD_ETH)?OLD_ETH:filled(OLD_RACE)?OLD_RACE:null;
+ if(ks)S.attTotal=String(ks.reduce((a,k)=>a+n(S[k]),0))}
+function load(){try{S=JSON.parse(localStorage.getItem(STORE_KEY))||blank()}catch(e){S=blank()}if(!S.rec)S.rec={};migrateAttTotals();if(!S.visitTypes)S.visitTypes=[];if(!S.meals)S.meals=[];if(!S.overall)S.overall='auto'}
 let saveT;
 function save(){clearTimeout(saveT);document.getElementById('saved').textContent='Saving…';saveT=setTimeout(()=>{if(!STORE_KEY)return;try{localStorage.setItem(STORE_KEY,JSON.stringify(S));document.getElementById('saved').textContent='Saved ✓'}catch(e){document.getElementById('saved').textContent='Not saved!';toast('Could not save draft: '+e.message)}},250)}
 function saveNow(){clearTimeout(saveT);if(!STORE_KEY||document.body.dataset.mode!=='form')return;try{localStorage.setItem(STORE_KEY,JSON.stringify(S));document.getElementById('saved').textContent='Saved ✓'}catch(e){}}
@@ -772,10 +776,6 @@ function recTotals(){
   if(msgs.length)t.flags.push({r,msgs})}
  return t}
 function calc(){
- const rt=sum(RACE.map(([k])=>S[k])),et=sum(ETH.map(([k])=>S[k]));
- const rT=document.getElementById('raceTotal');if(rT){rT.value=rt;document.getElementById('ethTotal').value=et;
-  const anyR=RACE.some(([k])=>S[k]!==undefined&&S[k]!==''),anyE=ETH.some(([k])=>S[k]!==undefined&&S[k]!=='');
-  document.getElementById('attWarn').textContent=(anyR&&anyE&&rt!==et)?`Racial total (${rt}) and ethnic total (${et}) don't match.`:''}
  const t=recTotals();
  REC_COLS.forEach(c=>{const el=document.getElementById('ct_'+c);if(el)el.textContent=t.col[c]});
  MEALS.forEach((m,i)=>{const el=document.getElementById('gt_m'+i);if(el)el.textContent=t.meal[i]});
@@ -924,10 +924,8 @@ function buildReviewPDF(){
  Q8.forEach(([k,t])=>yn('8'+t.slice(0,1)+'. '+t.slice(3),S[k],YN));
  Q9.forEach(([k,t])=>yn('9'+t.slice(0,1)+'. '+t.slice(3),S[k],NYN));
  P1Q2.forEach(x=>yn(x.t,S[x.k],x.o));
- sec('12–13. Attendance by Race and Ethnicity (observed on review date)');
- const rt=sum(RACE.map(([k])=>S[k])),et=sum(ETH.map(([k])=>S[k]));
- fields([['Black or African Am.',S.r_black,.17],['Am. Indian',S.r_amind,.14],['Asian',S.r_asian,.12],['Hawaiian/Pac. Islander',S.r_hawaii,.2],['White',S.r_white,.14],['Total in Attendance',rt,.23]]);
- fields([['Hispanic or Latino',S.e_hisp,.38],['Not Hispanic or Latino',S.e_nonhisp,.39],['Total in Attendance',et,.23]]);
+ sec('13. Attendance Observed on Review Date');
+ fields([['13. Total in Attendance',S.attTotal,1]]);
  sec('14–16. Temperatures and Inspections');
  const deg=v=>v?v+' °F':'';
  fields([['Refrigerator',deg(S.t_fridge),.25],['Freezer',deg(S.t_freezer),.25],['Milk at meal service',deg(S.t_milk),.25],['Hot food at meal service',deg(S.t_hot),.25]]);
@@ -1337,7 +1335,7 @@ function matchCenter(centers,facility,remembered){const key=compactName(facility
 /* STAMP-LOGIC-END */
 
 /* ---------- Center Reviews stamp (Microsoft 365 / Graph) ---------- */
-const APP_VERSION='2026-12-08.8'; // bump with every release; the app compares it with the live copy
+const APP_VERSION='2026-12-08.9'; // bump with every release; the app compares it with the live copy
 const STAMP_PENDING='puc-pending-stamp',STAMP_NAMES='puc-stamp-names';
 let msalApp=null,msalReady=null,stampBusy=false,stampDrive=null;
 function stampKind(){return FT&&(FT.id==='center'||FT.id==='home')?FT.id:null}
