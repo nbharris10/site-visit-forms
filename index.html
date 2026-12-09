@@ -611,6 +611,14 @@ const REC_COLS=[];MEALS.forEach((m,i)=>{REC_COLS.push('m'+i+'I','m'+i+'C')});
 let S={};
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const localYmd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+// A draft counts as "in use" once anything real was entered (not just the date the app filled in).
+const draftUsed=d=>!!d&&!!(d.facility||d.sig_rep||d.sig_rev||d.comment||(d.rec&&Object.values(d.rec).some(v=>v!==''&&v!=null))||Object.keys(d).some(k=>/^(q|c_|p2q|h_)/.test(k)&&d[k]));
+// The date is "auto" when it is still the day the draft was created (nobody changed it) and the reviewer has not said to keep it.
+const dateIsAuto=d=>{try{return !!d&&!!d.date&&!!d.created&&d.dateOk!==d.date&&localYmd(new Date(d.created))===d.date}catch(e){return false}};
+// A saved draft keeps the date it was created with. An empty one (for example the blank left behind by "start a new visit" on an earlier day)
+// must never keep that old date: give it today's date. A draft with real entries is left alone; openForm() asks about it.
+function freshenDate(){const t=today();if(!S||!S.date||S.date===t||!dateIsAuto(S)||draftUsed(S))return false;S.date=t;S.created=new Date().toISOString();return true}
 function blank(){return {date:today(),visitTypes:[],meals:[],rec:{},sig_rep:'',sig_rev:'',overall:'auto',created:new Date().toISOString()}}
 
 /* ---------- builders ---------- */
@@ -734,7 +742,7 @@ function migrateAttTotals(){ // older drafts: prefill the typed total from the s
  const filled=ks=>ks.some(k=>S[k]!==undefined&&S[k]!==null&&S[k]!=='');
  const ks=filled(OLD_ETH)?OLD_ETH:filled(OLD_RACE)?OLD_RACE:null;
  if(ks)S.attTotal=String(ks.reduce((a,k)=>a+n(S[k]),0))}
-function load(){try{S=JSON.parse(localStorage.getItem(STORE_KEY))||blank()}catch(e){S=blank()}if(!S.rec)S.rec={};migrateAttTotals();if(!S.visitTypes)S.visitTypes=[];if(!S.meals)S.meals=[];if(!S.overall)S.overall='auto'}
+function load(){try{S=JSON.parse(localStorage.getItem(STORE_KEY))||blank()}catch(e){S=blank()}if(!S.rec)S.rec={};migrateAttTotals();if(!S.visitTypes)S.visitTypes=[];if(!S.meals)S.meals=[];if(!S.overall)S.overall='auto';if(freshenDate())try{localStorage.setItem(STORE_KEY,JSON.stringify(S))}catch(e){}}
 let saveT;
 function save(){clearTimeout(saveT);document.getElementById('saved').textContent='Saving…';saveT=setTimeout(()=>{if(!STORE_KEY)return;try{localStorage.setItem(STORE_KEY,JSON.stringify(S));document.getElementById('saved').textContent='Saved ✓'}catch(e){document.getElementById('saved').textContent='Not saved!';toast('Could not save draft: '+e.message)}},250)}
 function saveNow(){clearTimeout(saveT);if(!STORE_KEY||document.body.dataset.mode!=='form')return;try{localStorage.setItem(STORE_KEY,JSON.stringify(S));document.getElementById('saved').textContent='Saved ✓'}catch(e){}}
@@ -977,9 +985,15 @@ async function emailSheet(skipCheck){
  const subject=`Visit Compliance Sheet - ${S.facility||'Facility'} - ${fmtDate(S.date)}`;
  const body=`Hello,\n\nAttached is the Visit Compliance Sheet for ${S.facility||'your center'} from our visit on ${fmtDate(S.date)}.\n\nPlease keep it for your records and let us know if you have any questions.\n\nThank you,\n${S.revName||''}\nPresbyterian Urban Council / Arkansas Children`;
  const blob=doc.output('blob');let file=null;try{file=new File([blob],name,{type:'application/pdf'})}catch(e){}
+ fillSiteEmail();const to=emailList();let viaMail=false;
  if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
-  if(S.siteEmail){try{await navigator.clipboard.writeText(emailList().replace(/,/g,', '));toast('Site email copied – paste it into “To”.',4500)}catch(e){}}
-  try{await navigator.share({files:[file],title:subject,text:body});return}catch(e){if(e&&e.name==='AbortError')return;console.warn('share failed',e)}}
+  // The iPad share sheet cannot fill in "To". So show the provider's address and offer two ways to send.
+  if(to){const k=await stampCard({title:'Email to the provider',html:'<b>To:</b> '+esc(to.replace(/,/g,', '))+'<br><br><b>Share PDF</b> attaches the PDF and copies the address, so paste it into “To”.<br><b>Mail with To filled in</b> opens a new email with the address in “To”; attach the downloaded PDF yourself.',
+    buttons:[{id:'share',label:'Share PDF (attached)',cls:'pri'},{id:'mail',label:'Mail with To filled in'},{id:'cancel',label:'Cancel'}]});
+   stampCardClose();if(k.id==='cancel')return;viaMail=k.id==='mail';
+   if(!viaMail){try{await navigator.clipboard.writeText(to.replace(/,/g,', '));toast('Provider email copied – paste it into “To”.',4500)}catch(e){}}}
+  else toast('No provider email on file for this site. Type it in the Provider email box on the Finish page.',6000);
+  if(!viaMail){try{await navigator.share({files:[file],title:subject,text:body});return}catch(e){if(e&&e.name==='AbortError')return;console.warn('share failed',e)}}}
  download(doc,name);
  const href=mailtoHref(subject,body,name);
  toast('PDF downloaded. Attach '+name+' to the email that opens.',6000);
@@ -1189,8 +1203,7 @@ let FT=null,builtType=null;
 function setMode(m){document.body.dataset.mode=m;window.scrollTo(0,0)}
 function readDraft(ft){try{return JSON.parse(localStorage.getItem(ft.storeKey))}catch(e){return null}}
 function draftInfo(ft){const d=readDraft(ft);if(!d)return null;
- const used=d.facility||d.sig_rep||d.sig_rev||d.comment||(d.rec&&Object.values(d.rec).some(v=>v!==''&&v!=null))||Object.keys(d).some(k=>/^(q|c_|p2q|h_)/.test(k)&&d[k]);
- return used?d:null}
+ return draftUsed(d)?d:null}
 function showChooser(){saveNow();localStorage.setItem(ACTIVE_KEY,'');FT=null;
  document.querySelector('.htitle b').textContent='Site Visit Forms';document.getElementById('hsub').textContent='PUC / AR Children · Arkansas Special Nutrition Programs';
  document.getElementById('chooserCards').innerHTML=Object.values(FORM_TYPES).map(ft=>{const d=ft.ready&&draftInfo(ft);
@@ -1207,7 +1220,7 @@ function openForm(id,fresh){const ft=FORM_TYPES[id];if(!ft)return;FT=ft;localSto
   for(const k in pads)delete pads[k];
   document.querySelectorAll('canvas[data-sig]').forEach(cv=>pads[cv.dataset.sig]=SigPad(cv,cv.dataset.sig));bindPageButtons();setupCombo();builtType=id}
  load();document.querySelector('.htitle b').textContent=ft.title;setMode('form');
- paint();['sig_rep','sig_rev'].forEach(sigStatus);Object.values(pads).forEach(p=>p.restore());go(S._page||0);loadSites(ft)}
+ paint();['sig_rep','sig_rev'].forEach(sigStatus);Object.values(pads).forEach(p=>p.restore());go(S._page||0);loadSites(ft);if(S.date&&S.date!==today()&&dateIsAuto(S))setTimeout(()=>dateGuard('draft'),50)}
 function bindPageButtons(){
  document.getElementById('dlComp').onclick=()=>download(buildCompliancePDF(),compFileName());
  document.getElementById('dlReview').onclick=()=>download(FT.reviewPDF(),reviewFileName());
@@ -1335,7 +1348,7 @@ function matchCenter(centers,facility,remembered){const key=compactName(facility
 /* STAMP-LOGIC-END */
 
 /* ---------- Center Reviews stamp (Microsoft 365 / Graph) ---------- */
-const APP_VERSION='2026-12-08.9'; // bump with every release; the app compares it with the live copy
+const APP_VERSION='2026-12-09.1'; // bump with every release; the app compares it with the live copy
 const STAMP_PENDING='puc-pending-stamp',STAMP_NAMES='puc-stamp-names';
 let msalApp=null,msalReady=null,stampBusy=false,stampDrive=null;
 function stampKind(){return FT&&(FT.id==='center'||FT.id==='home')?FT.id:null}
@@ -1450,8 +1463,24 @@ async function stampFlow(opts){opts=opts||{};const only=!!opts.only;const kind=s
   return 'email-stamped';
  }catch(e){console.warn('stamp failed',e);return failCard(e)}
 }
+/* Date check: the visit date feeds the PDF, the email and the spreadsheet stamp, so never let a stale one through unnoticed. */
+async function dateGuard(why){
+ const t=today();if(!S.date||S.date===t||S.dateOk===S.date||document.body.dataset.mode!=='form')return true;
+ const old=S.date;
+ const k=await stampCard({title:'Check the visit date',html:'This visit is dated <b>'+esc(fmtDate(old))+'</b>, but today is <b>'+esc(fmtDate(t))+'</b>.<br><br>That date goes on the PDFs, the email and the spreadsheet stamp. Which is right?',
+  buttons:[{id:'today',label:'Use today ('+fmtDate(t)+')',cls:'pri'},{id:'keep',label:'Keep '+fmtDate(old)}].concat(why==='draft'?[]:[{id:'cancel',label:'Cancel'}])});
+ stampCardClose();
+ if(k.id==='today'){S.date=t;paint();saveNow();toast('Visit date set to '+fmtDate(t)+'.',3500);return true}
+ if(k.id==='keep'){S.dateOk=old;saveNow();return true}
+ return false}
+function fillSiteEmail(){ // typed the name instead of picking it from the list? Look the site up so the provider email still fills in.
+ if(String(S.siteEmail||'').trim())return false;const f=norm(S.facility);if(!f)return false;
+ const hits=siteList().filter(c=>c.email&&[c.name,c.businessName,flipName(c.name)].some(n=>n&&norm(n)===f));
+ if(hits.length!==1)return false;S.siteEmail=hits[0].email;S.auto=S.auto||{};S.auto.siteEmail=hits[0].email;paint();saveNow();return true}
 async function emailFlow(){
  if(stampBusy)return;
+ if(!(await dateGuard()))return;
+ fillSiteEmail();
  if(!stampKind())return emailSheet();
  if(!stampEnabled()){const why=stampWhyOff();stampLogAdd('unavailable','Stamping is not available on this page: '+why+'.');toast('⚠ Not stamped in the spreadsheet ('+why+'). The email will still go out.',7000);return emailSheet()}
  const miss=checkReady();if(miss.length&&!confirm('Missing: '+miss.join(', ')+'. Send anyway?'))return;
@@ -1460,7 +1489,7 @@ async function emailFlow(){
  if(r==='cancel'){stampCardClose();return}
  if(r!=='email-stamped')toast('⚠ Not stamped in the spreadsheet. See the note on the Finish page.',6000);
  // Share sheets need a fresh tap. If the stamp took long enough that the tap expired, ask for one more tap.
- if(r==='email-stamped'&&navigator.userActivation&&!navigator.userActivation.isActive){
+ if(r==='email-stamped'&&navigator.userActivation&&!navigator.userActivation.isActive&&!emailList()){
   const k=await stampCard({title:'Stamped ✓',text:'The sheet is updated. Tap to open the email.',buttons:[{id:'go',label:'✉︎ Email now',cls:'pri'},{id:'cancel',label:'Done'}]});
   stampCardClose();if(k.id==='go')emailSheet(true);return}
  stampCardClose();emailSheet(true)}
@@ -1516,7 +1545,7 @@ function init(){
  const active=localStorage.getItem(ACTIVE_KEY),ft=FORM_TYPES[active];
  if(ft&&ft.ready&&draftInfo(ft))openForm(active);else showChooser();
  stampBoot();
- checkUpdate(true);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkUpdate()});
+ checkUpdate(true);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checkUpdate();if(document.body.dataset.mode==='form'&&STORE_KEY&&freshenDate()){paint();saveNow()}}});
  if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 init();
