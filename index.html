@@ -623,6 +623,7 @@ function freshenDate(){const t=today();if(!S||!S.date||S.date===t||!dateIsAuto(S
 function blank(){return {date:today(),visitTypes:[],meals:[],rec:{},sig_rep:'',sig_rev:'',overall:'auto',created:new Date().toISOString()}}
 
 /* ---------- builders ---------- */
+const signerText=k=>{const n=String(S[k]||'').trim();if(k!=='repName')return n;const t=String(S.repTitle||'').trim();return [n,t].filter(Boolean).join(', ')};
 const inp=(k,label,type='text',extra='')=>`<label class="f">${label}<input data-k="${k}" type="${type}" ${extra}></label>`;
 const ta=(k,label,ph='')=>`<label class="f">${label}<textarea data-k="${k}" placeholder="${esc(ph)}"></textarea></label>`;
 const seg=(k,opts)=>`<div class="seg" data-k="${k}">${opts.map(o=>`<button type="button" data-v="${o}">${o}</button>`).join('')}</div>`;
@@ -702,14 +703,14 @@ ${ta('comment','Comment / Summary','Shown as “Summary of Visit” on the Compl
 function sigBlock(key,label,nameKey,nameLabel){return `<div style="margin-top:6px"><h3>${label}</h3>
 <div class="sigbox"><canvas data-sig="${key}"></canvas><div class="phx">✕</div><div class="ph"></div><div class="hint" id="hint_${key}">Sign here with finger or stylus</div></div>
 <div class="sigtools"><span class="note" id="st_${key}">Not signed</span><button type="button" class="btn" data-clear="${key}">Clear / Redo</button></div>
-<div style="margin-top:10px">${inp(nameKey,nameLabel)}</div></div>`}
+<div style="margin-top:10px" class="${nameKey==='repName'?'grid':''}">${inp(nameKey,nameLabel)}${nameKey==='repName'?inp('repTitle','Title (optional)','text','placeholder="e.g. Assistant Director"'):''}</div></div>`}
 
 function buildPage3(){return `
 <div class="card"><h2>Compliance / Noncompliance</h2>
 ${COMP_ITEMS.map(([k,t])=>`<div class="q"><div class="qrow"><div class="qt"><b>${t}</b></div>${seg('c_'+k,CN)}</div><div class="sub">${ta('c_'+k+'_notes','Notes')}</div></div>`).join('')}
 </div>
 <div class="card"><h2>Signatures</h2>
-${sigBlock('sig_rep','Center Representative Signature','repName','Center Representative – Typed Name')}
+${sigBlock('sig_rep','Center Representative Signature','repName','Center representative name (person signing)')}
 <div style="height:14px"></div>
 ${sigBlock('sig_rev','Reviewer Signature','revName','Reviewer – Typed Name')}
 </div>`}
@@ -888,7 +889,7 @@ function buildCompliancePDF(){
   const x0=sx[i];
   if(S[k]){try{const im=sigImg(k);const p=doc.getImageProperties(im);const bw=sw,bh=50;const s=Math.min(bw/p.width,bh/p.height);doc.addImage(im,'PNG',x0,sy2-p.height*s-1,p.width*s,p.height*s,k,'FAST')}catch(e){console.error(e)}}
   doc.setLineWidth(.8);doc.line(x0,sy2,x0+sw,sy2);lbl(t,x0+2,sy2+12);
-  if(S[nk]){doc.setFont('helvetica','normal');doc.setFontSize(8.5);doc.setTextColor(80);doc.text(S[nk]+(S[k+'_at']?'  ·  '+new Date(S[k+'_at']).toLocaleDateString():''),x0+2,sy2+24);doc.setTextColor(0)}});
+  if(S[nk]){doc.setFont('helvetica','normal');doc.setFontSize(8.5);doc.setTextColor(80);doc.text(signerText(nk)+(S[k+'_at']?'  ·  '+new Date(S[k+'_at']).toLocaleDateString():''),x0+2,sy2+24);doc.setTextColor(0)}});
  if(overflow){doc.addPage();doc.setFont('helvetica','bold');doc.setFontSize(13);doc.text('Visit Compliance Sheet – Summary of Visit (continued)',L,80);
   doc.setFont('helvetica','normal');doc.setFontSize(10.5);doc.text(`${S.facility||''}   ${fmtDate(S.date)}`,L,98);let yy=124;doc.splitTextToSize(sm,R-L).forEach(l=>{if(yy>740){doc.addPage();yy=80}doc.text(l,L,yy);yy+=13})}
  return doc}
@@ -970,7 +971,7 @@ function buildReviewPDF(){
  [['sig_rep','Center Representative Signature','repName',M],['sig_rev','Reviewer Signature','revName',W-M-sw]].forEach(([k,lab,nk,x0])=>{
   const base=y+58;if(S[k]){try{const im=sigImg(k);const p=doc.getImageProperties(im);const s=Math.min(sw/p.width,56/p.height);doc.addImage(im,'PNG',x0,base-p.height*s+4,p.width*s,p.height*s,k,'FAST')}catch(e){}}
   doc.setLineWidth(.8);doc.line(x0,base,x0+sw,base);doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(0);doc.text(lab,x0,base+12);
-  doc.setFontSize(8);doc.setTextColor(100);doc.text('Typed Name',x0,base+30);doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(...INK);doc.text(S[nk]||'',x0+52,base+30);
+  doc.setFontSize(8);doc.setTextColor(100);doc.text('Typed Name',x0,base+30);doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(...INK);doc.text(signerText(nk),x0+52,base+30);
   if(S[k+'_at']){doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(100);doc.text('Signed '+new Date(S[k+'_at']).toLocaleString(),x0,base+43)}doc.setTextColor(0)});
  y+=110;
  const N=doc.getNumberOfPages();for(let i=1;i<=N;i++){doc.setPage(i);doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(120);
@@ -1067,7 +1068,7 @@ function buildHome3(){return `
 ${COMP_ITEMS.map(([k,t])=>`<div class="q"><div class="qrow"><div class="qt"><b>${t}</b>${k==='updates'?' <span class="note">(optional: the paper form has notes only)</span>':''}</div>${seg('c_'+k,CN)}</div><div class="sub">${ta('c_'+k+'_notes','Notes')}</div></div>`).join('')}
 </div>
 <div class="card"><h2>Signatures</h2>
-${sigBlock('sig_rep','Provider Signature','repName','Provider – Typed Name')}
+${sigBlock('sig_rep','Provider Signature','repName','Provider name (person signing)')}
 <div style="height:14px"></div>
 ${sigBlock('sig_rev','Reviewer Signature','revName','Reviewer – Typed Name')}
 </div>`}
@@ -1178,7 +1179,7 @@ function buildHomeReviewPDF(){
  const sy=718;[['sig_rep','Provider Signature','repName',50],['sig_rev','Reviewer Signature','revName',340]].forEach(([k,lab,nk,x0])=>{
   if(S[k]){try{const im=sigImg(k);const p=doc.getImageProperties(im);const s=Math.min(190/p.width,58/p.height);doc.addImage(im,'PNG',x0+(192-p.width*s)/2,sy-p.height*s-1,p.width*s,p.height*s,k,'FAST')}catch(e){}}
   lw(1.2);doc.line(x0,sy,x0+192,sy);T(lab,x0+96,sy+10,{s:8,al:'center'});
-  const sub=[S[nk],S[k+'_at']?new Date(S[k+'_at']).toLocaleDateString():''].filter(Boolean).join('  ·  ');if(sub){doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(110);doc.text(sub,x0+96,sy+21,{align:'center'});doc.setTextColor(0)}});
+  const sub=[signerText(nk),S[k+'_at']?new Date(S[k+'_at']).toLocaleDateString():''].filter(Boolean).join('  ·  ');if(sub){doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(110);doc.text(sub,x0+96,sy+21,{align:'center'});doc.setTextColor(0)}});
  return doc}
 
 /* ---------- form types ----------
@@ -1374,7 +1375,7 @@ function stampStatusModel(rev,cty){if(!rev&&!cty)return {empty:true,goods:[],not
 /* STAMP-LOGIC-END */
 
 /* ---------- Center Reviews stamp (Microsoft 365 / Graph) ---------- */
-const APP_VERSION='2026-12-09.2'; // bump with every release; the app compares it with the live copy
+const APP_VERSION='2026-12-09.3'; // bump with every release; the app compares it with the live copy
 const STAMP_PENDING='puc-pending-stamp',STAMP_NAMES='puc-stamp-names';
 let msalApp=null,msalReady=null,stampBusy=false,stampDrive=null;
 function stampKind(){return FT&&(FT.id==='center'||FT.id==='home')?FT.id:null}
